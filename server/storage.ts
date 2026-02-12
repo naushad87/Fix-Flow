@@ -1,9 +1,9 @@
 import { db } from "./db";
 import {
-  users, issues, activityLog,
-  type User, type Issue, type ActivityLog,
+  users, issues, activityLog, purchaseRequests,
+  type User, type Issue, type ActivityLog, type PurchaseRequest,
 } from "@shared/schema";
-import { eq, desc, and, or, sql } from "drizzle-orm";
+import { eq, desc, and, or, sql, gte } from "drizzle-orm";
 import crypto from "crypto";
 
 function hashPassword(pw: string): string {
@@ -28,9 +28,18 @@ export interface IStorage {
   logActivity(issueId: number, action: string, performedBy: string, details?: string): Promise<void>;
   getActivityLog(issueId: number): Promise<ActivityLog[]>;
 
+  createPurchaseRequest(data: { issueId: number; requestedBy: string; reason: string }): Promise<PurchaseRequest>;
+  getPurchaseRequests(issueId?: number): Promise<PurchaseRequest[]>;
+  getPurchaseRequest(id: number): Promise<PurchaseRequest | undefined>;
+  updatePurchaseRequest(id: number, data: Partial<PurchaseRequest>): Promise<PurchaseRequest>;
+  getPendingPurchaseRequests(): Promise<PurchaseRequest[]>;
+
   getStats(): Promise<{ statusCounts: { status: string; count: number }[]; priorityCounts: { priority: string; count: number }[]; total: number }>;
   getDepartments(): Promise<string[]>;
   getTeamMembers(dept?: string): Promise<{ username: string; fullName: string | null; dept: string | null }[]>;
+  getDeptHeads(): Promise<{ username: string; fullName: string | null; dept: string | null; email: string | null }[]>;
+  getWeeklyIssues(): Promise<Issue[]>;
+  getDeptCompletionStats(): Promise<{ dept: string; total: number; resolved: number; percentage: number }[]>;
   clearIssues(): Promise<void>;
 }
 
@@ -90,10 +99,6 @@ export class DatabaseStorage implements IStorage {
   async getIssues(userRole: string, username: string, dept: string): Promise<Issue[]> {
     if (userRole === "security_staff") {
       return db.select().from(issues).where(eq(issues.submittedBy, username)).orderBy(desc(issues.createdAt));
-    } else if (userRole === "team_member") {
-      return db.select().from(issues)
-        .where(or(eq(issues.dept, dept), eq(issues.assignedTo, username)))
-        .orderBy(desc(issues.createdAt));
     }
     return db.select().from(issues).orderBy(desc(issues.createdAt));
   }
@@ -135,6 +140,40 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(activityLog.createdAt));
   }
 
+  async createPurchaseRequest(data: { issueId: number; requestedBy: string; reason: string }): Promise<PurchaseRequest> {
+    const [pr] = await db.insert(purchaseRequests).values({
+      issueId: data.issueId,
+      requestedBy: data.requestedBy,
+      reason: data.reason,
+      status: "pending",
+    }).returning();
+    return pr;
+  }
+
+  async getPurchaseRequests(issueId?: number): Promise<PurchaseRequest[]> {
+    if (issueId) {
+      return db.select().from(purchaseRequests).where(eq(purchaseRequests.issueId, issueId)).orderBy(desc(purchaseRequests.createdAt));
+    }
+    return db.select().from(purchaseRequests).orderBy(desc(purchaseRequests.createdAt));
+  }
+
+  async getPurchaseRequest(id: number): Promise<PurchaseRequest | undefined> {
+    const [pr] = await db.select().from(purchaseRequests).where(eq(purchaseRequests.id, id));
+    return pr;
+  }
+
+  async updatePurchaseRequest(id: number, data: Partial<PurchaseRequest>): Promise<PurchaseRequest> {
+    const [updated] = await db.update(purchaseRequests).set({
+      ...data,
+      updatedAt: new Date(),
+    }).where(eq(purchaseRequests.id, id)).returning();
+    return updated;
+  }
+
+  async getPendingPurchaseRequests(): Promise<PurchaseRequest[]> {
+    return db.select().from(purchaseRequests).where(eq(purchaseRequests.status, "pending")).orderBy(desc(purchaseRequests.createdAt));
+  }
+
   async getStats() {
     const statusCounts = await db.select({
       status: issues.status,
@@ -154,10 +193,7 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getDepartments(): Promise<string[]> {
-    const rows = await db.selectDistinct({ dept: users.dept })
-      .from(users)
-      .where(and(sql`${users.dept} != ''`, eq(users.active, true)));
-    return rows.map(r => r.dept!).filter(Boolean);
+    return ["cctv", "civil", "mep", "it", "housekeeping", "st", "security", "purchasing"];
   }
 
   async getTeamMembers(dept?: string) {
@@ -178,7 +214,47 @@ export class DatabaseStorage implements IStorage {
     return query;
   }
 
+  async getDeptHeads(): Promise<{ username: string; fullName: string | null; dept: string | null; email: string | null }[]> {
+    return db.select({
+      username: users.username,
+      fullName: users.fullName,
+      dept: users.dept,
+      email: users.email,
+    }).from(users).where(
+      and(
+        or(eq(users.role, "maintenance_head"), eq(users.role, "purchasing_head")),
+        eq(users.active, true)
+      )
+    );
+  }
+
+  async getWeeklyIssues(): Promise<Issue[]> {
+    const weekAgo = new Date();
+    weekAgo.setDate(weekAgo.getDate() - 7);
+    return db.select().from(issues)
+      .where(gte(issues.createdAt, weekAgo))
+      .orderBy(desc(issues.createdAt));
+  }
+
+  async getDeptCompletionStats(): Promise<{ dept: string; total: number; resolved: number; percentage: number }[]> {
+    const result = await db.select({
+      dept: issues.dept,
+      total: sql<number>`count(*)::int`,
+      resolved: sql<number>`count(*) filter (where ${issues.status} in ('resolved', 'closed'))::int`,
+    }).from(issues)
+      .where(sql`${issues.dept} != '' AND ${issues.dept} IS NOT NULL`)
+      .groupBy(issues.dept);
+
+    return result.map(r => ({
+      dept: r.dept || "",
+      total: r.total,
+      resolved: r.resolved,
+      percentage: r.total > 0 ? Math.round((r.resolved / r.total) * 100) : 0,
+    }));
+  }
+
   async clearIssues(): Promise<void> {
+    await db.delete(purchaseRequests);
     await db.delete(activityLog);
     await db.delete(issues);
   }
@@ -187,21 +263,27 @@ export class DatabaseStorage implements IStorage {
 export const storage = new DatabaseStorage();
 
 export async function seedDefaultUsers() {
-  const existing = await db.select({ id: users.id }).from(users).limit(1);
-  if (existing.length > 0) return;
-
   const defaultUsers = [
     { username: "admin", password: "admin", role: "super_admin", dept: "", fullName: "Super Admin", email: "admin@fixflow.com" },
     { username: "sec_head", password: "pass123", role: "security_head", dept: "security", fullName: "Security Head", email: "sechead@fixflow.com" },
     { username: "sec_staff1", password: "pass123", role: "security_staff", dept: "security", fullName: "Security Staff 1", email: "secstaff1@fixflow.com" },
     { username: "maint_head", password: "pass456", role: "maintenance_head", dept: "maintenance", fullName: "Maintenance Head", email: "mainthead@fixflow.com" },
-    { username: "team_elec", password: "pass789", role: "team_member", dept: "electrical", fullName: "Electrical Team", email: "elec@fixflow.com" },
-    { username: "team_plumb", password: "pass789", role: "team_member", dept: "plumbing", fullName: "Plumbing Team", email: "plumb@fixflow.com" },
-    { username: "team_hvac", password: "pass789", role: "team_member", dept: "hvac", fullName: "HVAC Team", email: "hvac@fixflow.com" },
+    { username: "purchase_head", password: "pass456", role: "purchasing_head", dept: "purchasing", fullName: "Purchase Head", email: "purchasehead@fixflow.com" },
+    { username: "team_cctv", password: "pass789", role: "team_member", dept: "cctv", fullName: "CCTV Team", email: "cctv@fixflow.com" },
+    { username: "team_civil", password: "pass789", role: "team_member", dept: "civil", fullName: "Civil Team", email: "civil@fixflow.com" },
+    { username: "team_mep", password: "pass789", role: "team_member", dept: "mep", fullName: "MEP Team", email: "mep@fixflow.com" },
+    { username: "team_it", password: "pass789", role: "team_member", dept: "it", fullName: "IT Team", email: "it@fixflow.com" },
+    { username: "team_hk", password: "pass789", role: "team_member", dept: "housekeeping", fullName: "Housekeeping Team", email: "hk@fixflow.com" },
+    { username: "team_st", password: "pass789", role: "team_member", dept: "st", fullName: "ST Team", email: "st@fixflow.com" },
   ];
 
+  let seeded = 0;
   for (const u of defaultUsers) {
-    await storage.createUser(u);
+    const existing = await storage.getUserByUsername(u.username);
+    if (!existing) {
+      await storage.createUser(u);
+      seeded++;
+    }
   }
-  console.log("Default users seeded successfully");
+  if (seeded > 0) console.log(`Seeded ${seeded} default users`);
 }

@@ -5,6 +5,29 @@ import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { users } from "./models/auth";
 
+export const DEPARTMENTS = [
+  "cctv",
+  "civil",
+  "mep",
+  "it",
+  "housekeeping",
+  "st",
+  "security",
+  "purchasing",
+] as const;
+
+export const ISSUE_STATUSES = [
+  "open",
+  "notified",
+  "assigned",
+  "in_progress",
+  "escalated_purchasing",
+  "purchasing_approved",
+  "purchasing_rejected",
+  "resolved",
+  "closed",
+] as const;
+
 export const issues = pgTable("issues", {
   id: serial("id").primaryKey(),
   title: text("title").notNull(),
@@ -25,6 +48,19 @@ export const issues = pgTable("issues", {
   updatedAt: timestamp("updated_at").defaultNow(),
 });
 
+export const purchaseRequests = pgTable("purchase_requests", {
+  id: serial("id").primaryKey(),
+  issueId: integer("issue_id").references(() => issues.id),
+  requestedBy: varchar("requested_by").notNull(),
+  reason: text("reason").default(""),
+  status: varchar("status").notNull().default("pending"),
+  approvedBy: varchar("approved_by").default(""),
+  timeframe: varchar("timeframe").default(""),
+  rejectionReason: text("rejection_reason").default(""),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
 export const activityLog = pgTable("activity_log", {
   id: serial("id").primaryKey(),
   issueId: integer("issue_id").references(() => issues.id),
@@ -36,11 +72,19 @@ export const activityLog = pgTable("activity_log", {
 
 export const issuesRelations = relations(issues, ({ many }) => ({
   logs: many(activityLog),
+  purchaseRequests: many(purchaseRequests),
 }));
 
 export const activityLogRelations = relations(activityLog, ({ one }) => ({
   issue: one(issues, {
     fields: [activityLog.issueId],
+    references: [issues.id],
+  }),
+}));
+
+export const purchaseRequestsRelations = relations(purchaseRequests, ({ one }) => ({
+  issue: one(issues, {
+    fields: [purchaseRequests.issueId],
     references: [issues.id],
   }),
 }));
@@ -56,7 +100,15 @@ export const insertActivityLogSchema = createInsertSchema(activityLog).omit({
   createdAt: true,
 });
 
+export const insertPurchaseRequestSchema = createInsertSchema(purchaseRequests).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+
 export type Issue = typeof issues.$inferSelect;
 export type InsertIssue = z.infer<typeof insertIssueSchema>;
 export type ActivityLog = typeof activityLog.$inferSelect;
 export type InsertActivityLog = z.infer<typeof insertActivityLogSchema>;
+export type PurchaseRequest = typeof purchaseRequests.$inferSelect;
+export type InsertPurchaseRequest = z.infer<typeof insertPurchaseRequestSchema>;

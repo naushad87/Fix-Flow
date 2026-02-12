@@ -8,7 +8,7 @@ export const loginSchema = z.object({
 export const createUserSchema = z.object({
   username: z.string().min(1),
   password: z.string().min(1),
-  role: z.enum(["security_staff", "security_head", "maintenance_head", "team_member", "super_admin"]),
+  role: z.enum(["security_staff", "security_head", "maintenance_head", "team_member", "super_admin", "purchasing_head"]),
   dept: z.string().optional(),
   fullName: z.string().optional(),
   email: z.string().optional(),

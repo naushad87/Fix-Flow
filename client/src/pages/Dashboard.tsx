@@ -17,7 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   Wrench, LogOut, Plus, BarChart3, AlertCircle, Clock, CheckCircle2,
   MapPin, Calendar, User, Shield, Upload, Pencil, Send, UserPlus,
-  Trash2, KeyRound, AlertTriangle, Eye, Activity, X, Camera
+  Trash2, KeyRound, AlertTriangle, Eye, Activity, X, Camera,
+  RefreshCcw, ShoppingCart, FileSpreadsheet, Mail, Download
 } from "lucide-react";
 import { format } from "date-fns";
 
@@ -37,6 +38,19 @@ type Issue = {
   verifiedBy: string;
   resolvedPhoto: string;
   resolutionNotes: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type PurchaseRequest = {
+  id: number;
+  issueId: number;
+  requestedBy: string;
+  reason: string;
+  status: string;
+  approvedBy: string;
+  timeframe: string;
+  rejectionReason: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -79,6 +93,13 @@ type LogEntry = {
   createdAt: string;
 };
 
+type DeptStat = {
+  dept: string;
+  total: number;
+  resolved: number;
+  percentage: number;
+};
+
 function roleLabel(role: string) {
   const map: Record<string, string> = {
     super_admin: "Super Admin",
@@ -86,12 +107,33 @@ function roleLabel(role: string) {
     security_staff: "Security Staff",
     maintenance_head: "Maintenance Head",
     team_member: "Team Member",
+    purchasing_head: "Purchase Head",
   };
   return map[role] || role;
 }
 
+function deptLabel(dept: string) {
+  const map: Record<string, string> = {
+    cctv: "CCTV",
+    civil: "Civil",
+    mep: "MEP",
+    it: "IT",
+    housekeeping: "Housekeeping",
+    st: "ST",
+    security: "Security",
+    purchasing: "Purchasing",
+  };
+  return map[dept] || dept;
+}
+
 function statusLabel(status: string) {
-  return status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const map: Record<string, string> = {
+    escalated_purchasing: "Escalated to Purchasing",
+    purchasing_approved: "Purchase Approved",
+    purchasing_rejected: "Purchase Rejected",
+    in_progress: "In Progress",
+  };
+  return map[status] || status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 export default function Dashboard() {
@@ -102,8 +144,11 @@ export default function Dashboard() {
   const [selectedIssueId, setSelectedIssueId] = useState<number | null>(null);
   const [createIssueOpen, setCreateIssueOpen] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
+  const [reassignOpen, setReassignOpen] = useState(false);
   const [updateStatusOpen, setUpdateStatusOpen] = useState(false);
   const [notifyOpen, setNotifyOpen] = useState(false);
+  const [escalateOpen, setEscalateOpen] = useState(false);
+  const [scribbleOpen, setScribbleOpen] = useState(false);
   const [createUserOpen, setCreateUserOpen] = useState(false);
   const [resetPasswordOpen, setResetPasswordOpen] = useState<string | null>(null);
   const [deleteUserOpen, setDeleteUserOpen] = useState<string | null>(null);
@@ -127,24 +172,31 @@ export default function Dashboard() {
     queryKey: ["/api/issues"],
   });
 
-  const { data: users } = useQuery<AppUser[]>({
+  const { data: allUsers } = useQuery<AppUser[]>({
     queryKey: ["/api/users"],
     enabled: user?.role === "super_admin",
   });
 
+  const { data: pendingPRs } = useQuery<PurchaseRequest[]>({
+    queryKey: ["/api/purchase-requests/pending"],
+    enabled: user?.role === "purchasing_head" || user?.role === "super_admin",
+  });
+
   const canReport = user?.role === "security_staff" || user?.role === "super_admin";
   const isSuperAdmin = user?.role === "super_admin";
+  const isSecurityHead = user?.role === "security_head";
+  const isPurchasingHead = user?.role === "purchasing_head";
 
   const sc = stats?.statusCounts || {};
   const openCount = (sc.open || 0) + (sc.notified || 0);
-  const inProgressCount = (sc.assigned || 0) + (sc.in_progress || 0) + (sc.verified || 0);
+  const inProgressCount = (sc.assigned || 0) + (sc.in_progress || 0);
   const resolvedCount = (sc.resolved || 0) + (sc.closed || 0);
+  const escalatedCount = (sc.escalated_purchasing || 0) + (sc.purchasing_approved || 0) + (sc.purchasing_rejected || 0);
 
   if (statsLoading || issuesLoading) return <DashboardSkeleton />;
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Top Bar */}
       <header className="border-b border-border bg-card sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 h-14">
           <div className="flex items-center gap-2">
@@ -165,7 +217,6 @@ export default function Dashboard() {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* Stats Row */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <StatCard title="Total Issues" value={stats?.total || 0} icon={BarChart3} colorClass="text-blue-400 bg-blue-900/30" />
           <StatCard title="Open" value={openCount} icon={AlertCircle} colorClass="text-orange-400 bg-orange-900/30" />
@@ -173,11 +224,13 @@ export default function Dashboard() {
           <StatCard title="Resolved" value={resolvedCount} icon={CheckCircle2} colorClass="text-green-400 bg-green-900/30" />
         </div>
 
-        {/* Tabs */}
         <Tabs defaultValue="issues">
-          <TabsList data-testid="tabs-main">
+          <TabsList data-testid="tabs-main" className="flex-wrap">
             <TabsTrigger value="issues" data-testid="tab-issues">Issues</TabsTrigger>
+            {(isPurchasingHead || isSuperAdmin) && <TabsTrigger value="purchasing" data-testid="tab-purchasing">Purchasing</TabsTrigger>}
+            {isSuperAdmin && <TabsTrigger value="reports" data-testid="tab-reports">Reports</TabsTrigger>}
             {isSuperAdmin && <TabsTrigger value="admin" data-testid="tab-admin">Admin</TabsTrigger>}
+            {isSecurityHead && <TabsTrigger value="notifications" data-testid="tab-notifications">Notifications</TabsTrigger>}
           </TabsList>
 
           <TabsContent value="issues" className="mt-4 space-y-4">
@@ -226,7 +279,7 @@ export default function Dashboard() {
                           </Badge>
                           {issue.dept && (
                             <Badge variant="secondary" className="text-xs" data-testid={`badge-dept-${issue.id}`}>
-                              {issue.dept}
+                              {deptLabel(issue.dept)}
                             </Badge>
                           )}
                         </div>
@@ -238,10 +291,22 @@ export default function Dashboard() {
             )}
           </TabsContent>
 
+          {(isPurchasingHead || isSuperAdmin) && (
+            <TabsContent value="purchasing" className="mt-4 space-y-4">
+              <PurchasingPanel pendingPRs={pendingPRs || []} />
+            </TabsContent>
+          )}
+
+          {isSuperAdmin && (
+            <TabsContent value="reports" className="mt-4 space-y-4">
+              <ReportsPanel />
+            </TabsContent>
+          )}
+
           {isSuperAdmin && (
             <TabsContent value="admin" className="mt-4 space-y-6">
               <AdminPanel
-                users={users || []}
+                users={allUsers || []}
                 onCreateUser={() => setCreateUserOpen(true)}
                 onResetPassword={(id) => setResetPasswordOpen(id)}
                 onDeleteUser={(id) => setDeleteUserOpen(id)}
@@ -249,10 +314,15 @@ export default function Dashboard() {
               <DangerZone onClearIssues={() => setClearIssuesOpen(true)} />
             </TabsContent>
           )}
+
+          {isSecurityHead && (
+            <TabsContent value="notifications" className="mt-4 space-y-4">
+              <WeeklyNotificationPanel />
+            </TabsContent>
+          )}
         </Tabs>
       </main>
 
-      {/* Dialogs */}
       {selectedIssueId && (
         <IssueDetailDialog
           issueId={selectedIssueId}
@@ -260,7 +330,10 @@ export default function Dashboard() {
           userRole={user?.role || ""}
           onNotify={() => setNotifyOpen(true)}
           onAssign={() => setAssignOpen(true)}
+          onReassign={() => setReassignOpen(true)}
           onUpdateStatus={() => setUpdateStatusOpen(true)}
+          onEscalate={() => setEscalateOpen(true)}
+          onScribble={() => setScribbleOpen(true)}
         />
       )}
 
@@ -274,8 +347,20 @@ export default function Dashboard() {
         <AssignDialog issueId={selectedIssueId} open={assignOpen} onOpenChange={setAssignOpen} />
       )}
 
+      {selectedIssueId && reassignOpen && (
+        <ReassignDialog issueId={selectedIssueId} open={reassignOpen} onOpenChange={setReassignOpen} />
+      )}
+
       {selectedIssueId && updateStatusOpen && (
         <UpdateStatusDialog issueId={selectedIssueId} open={updateStatusOpen} onOpenChange={setUpdateStatusOpen} userRole={user?.role || ""} />
+      )}
+
+      {selectedIssueId && escalateOpen && (
+        <EscalatePurchasingDialog issueId={selectedIssueId} open={escalateOpen} onOpenChange={setEscalateOpen} />
+      )}
+
+      {selectedIssueId && scribbleOpen && (
+        <ScribbleOnPhotoDialog issueId={selectedIssueId} open={scribbleOpen} onOpenChange={setScribbleOpen} />
       )}
 
       <CreateUserDialog open={createUserOpen} onOpenChange={setCreateUserOpen} />
@@ -293,7 +378,6 @@ export default function Dashboard() {
   );
 }
 
-/* ========== Stat Card ========== */
 function StatCard({ title, value, icon: Icon, colorClass }: { title: string; value: number; icon: any; colorClass: string }) {
   return (
     <Card data-testid={`card-stat-${title.toLowerCase().replace(/\s/g, "-")}`}>
@@ -310,12 +394,12 @@ function StatCard({ title, value, icon: Icon, colorClass }: { title: string; val
   );
 }
 
-/* ========== Issue Detail Dialog ========== */
 function IssueDetailDialog({
-  issueId, onClose, userRole, onNotify, onAssign, onUpdateStatus,
+  issueId, onClose, userRole, onNotify, onAssign, onReassign, onUpdateStatus, onEscalate, onScribble,
 }: {
   issueId: number; onClose: () => void; userRole: string;
-  onNotify: () => void; onAssign: () => void; onUpdateStatus: () => void;
+  onNotify: () => void; onAssign: () => void; onReassign: () => void;
+  onUpdateStatus: () => void; onEscalate: () => void; onScribble: () => void;
 }) {
   const { data: issue, isLoading } = useQuery<Issue>({
     queryKey: ["/api/issues", issueId],
@@ -323,6 +407,15 @@ function IssueDetailDialog({
 
   const { data: logs } = useQuery<LogEntry[]>({
     queryKey: ["/api/issues", issueId, "log"],
+  });
+
+  const { data: purchaseReqs } = useQuery<PurchaseRequest[]>({
+    queryKey: ["/api/purchase-requests", issueId],
+    queryFn: async () => {
+      const res = await fetch(`/api/purchase-requests?issue_id=${issueId}`, { credentials: "include" });
+      if (!res.ok) return [];
+      return res.json();
+    },
   });
 
   const queryClient = useQueryClient();
@@ -362,9 +455,12 @@ function IssueDetailDialog({
   }
 
   const canNotify = (userRole === "security_head" || userRole === "super_admin") && issue.status === "open";
-  const canAssign = (userRole === "maintenance_head" || userRole === "super_admin") && (issue.status === "open" || issue.status === "notified");
-  const canUpdateStatus = (userRole === "team_member" || userRole === "super_admin") && (issue.status === "assigned" || issue.status === "in_progress");
+  const canAssign = (userRole === "maintenance_head" || userRole === "security_head" || userRole === "super_admin") && (issue.status === "open" || issue.status === "notified");
+  const canReassign = (userRole === "security_head" || userRole === "super_admin") && issue.dept && issue.status !== "closed" && issue.status !== "resolved";
+  const canUpdateStatus = (userRole === "team_member" || userRole === "super_admin") && (issue.status === "assigned" || issue.status === "in_progress" || issue.status === "purchasing_approved");
   const canClose = userRole === "super_admin" && issue.status === "resolved";
+  const canEscalate = (userRole === "team_member" || userRole === "super_admin") && (issue.status === "assigned" || issue.status === "in_progress");
+  const canScribble = (userRole === "security_head" || userRole === "super_admin") && issue.photo;
 
   return (
     <Dialog open onOpenChange={() => onClose()}>
@@ -380,7 +476,7 @@ function IssueDetailDialog({
           <div className="flex items-center gap-2 flex-wrap">
             <Badge variant="outline" className={`status-badge-${issue.status} text-xs`}>{statusLabel(issue.status)}</Badge>
             <Badge variant="outline" className={`priority-badge-${issue.priority} text-xs`}>{issue.priority}</Badge>
-            {issue.dept && <Badge variant="secondary" className="text-xs">{issue.dept}</Badge>}
+            {issue.dept && <Badge variant="secondary" className="text-xs">{deptLabel(issue.dept)}</Badge>}
           </div>
 
           {issue.description && (
@@ -418,6 +514,13 @@ function IssueDetailDialog({
             </div>
           )}
 
+          {issue.scribbleData && issue.scribbleData.startsWith("data:") && (
+            <div>
+              <p className="text-xs font-medium text-muted-foreground mb-1">Annotation</p>
+              <img src={issue.scribbleData} alt="Scribble annotation" className="rounded-md max-h-48 object-cover" data-testid="img-scribble" />
+            </div>
+          )}
+
           {issue.resolvedPhoto && (
             <div>
               <p className="text-xs font-medium text-muted-foreground mb-1">Resolution Photo</p>
@@ -432,7 +535,25 @@ function IssueDetailDialog({
             </div>
           )}
 
-          {/* Activity Log */}
+          {purchaseReqs && purchaseReqs.length > 0 && (
+            <div>
+              <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1"><ShoppingCart className="w-3 h-3" />Purchase Requests</p>
+              <div className="space-y-2">
+                {purchaseReqs.map((pr) => (
+                  <div key={pr.id} className="text-xs border rounded-md p-2 border-border" data-testid={`purchase-request-${pr.id}`}>
+                    <div className="flex items-center gap-2 flex-wrap mb-1">
+                      <Badge variant="outline" className="text-xs">{pr.status}</Badge>
+                      <span className="text-muted-foreground">by {pr.requestedBy}</span>
+                    </div>
+                    <p className="text-foreground">{pr.reason}</p>
+                    {pr.timeframe && <p className="text-muted-foreground mt-1">Delivery: {pr.timeframe}</p>}
+                    {pr.rejectionReason && <p className="text-destructive mt-1">Rejected: {pr.rejectionReason}</p>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {logs && logs.length > 0 && (
             <div>
               <p className="text-xs font-medium text-muted-foreground mb-2 flex items-center gap-1"><Activity className="w-3 h-3" />Activity Log</p>
@@ -448,8 +569,12 @@ function IssueDetailDialog({
             </div>
           )}
 
-          {/* Action Buttons */}
           <div className="flex items-center gap-2 flex-wrap pt-2 border-t border-border">
+            {canScribble && (
+              <Button size="sm" variant="secondary" onClick={onScribble} data-testid="button-scribble">
+                <Pencil className="w-4 h-4 mr-1" />Annotate Photo
+              </Button>
+            )}
             {canNotify && (
               <Button size="sm" variant="secondary" onClick={onNotify} data-testid="button-notify">
                 <Send className="w-4 h-4 mr-1" />Notify
@@ -458,6 +583,16 @@ function IssueDetailDialog({
             {canAssign && (
               <Button size="sm" variant="secondary" onClick={onAssign} data-testid="button-assign">
                 <Shield className="w-4 h-4 mr-1" />Assign
+              </Button>
+            )}
+            {canReassign && (
+              <Button size="sm" variant="secondary" onClick={onReassign} data-testid="button-reassign">
+                <RefreshCcw className="w-4 h-4 mr-1" />Reassign
+              </Button>
+            )}
+            {canEscalate && (
+              <Button size="sm" variant="secondary" onClick={onEscalate} data-testid="button-escalate">
+                <ShoppingCart className="w-4 h-4 mr-1" />Escalate to Purchasing
               </Button>
             )}
             {canUpdateStatus && (
@@ -477,15 +612,18 @@ function IssueDetailDialog({
   );
 }
 
-/* ========== Create Issue Dialog ========== */
 function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [location, setLocation] = useState("");
   const [priority, setPriority] = useState("medium");
   const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [submitting, setSubmitting] = useState(false);
@@ -501,7 +639,51 @@ function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
 
   useEffect(() => {
     if (open) clearCanvas();
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+      }
+    };
   }, [open, clearCanvas]);
+
+  async function startCamera() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+      setCameraActive(true);
+    } catch {
+      toast({ title: "Camera access denied", variant: "destructive" });
+    }
+  }
+
+  function captureFromCamera() {
+    if (!videoRef.current) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = videoRef.current.videoWidth;
+    canvas.height = videoRef.current.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(videoRef.current, 0, 0);
+      const dataUrl = canvas.toDataURL("image/jpeg");
+      setCapturedPhoto(dataUrl);
+
+      canvas.toBlob((blob) => {
+        if (blob) {
+          const file = new File([blob], "camera-capture.jpg", { type: "image/jpeg" });
+          setPhotoFile(file);
+        }
+      }, "image/jpeg");
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  }
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     setIsDrawing(true);
@@ -525,6 +707,35 @@ function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
     ctx.lineWidth = 3;
     ctx.lineCap = "round";
     ctx.lineTo(e.clientX - rect.left, e.clientY - rect.top);
+    ctx.stroke();
+  };
+
+  const handleCanvasTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    setIsDrawing(true);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches[0];
+    ctx.beginPath();
+    ctx.moveTo(touch.clientX - rect.left, touch.clientY - rect.top);
+  };
+
+  const handleCanvasTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    if (!isDrawing) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.touches[0];
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineTo(touch.clientX - rect.left, touch.clientY - rect.top);
     ctx.stroke();
   };
 
@@ -554,7 +765,7 @@ function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       toast({ title: "Issue reported successfully" });
       onOpenChange(false);
-      setTitle(""); setDescription(""); setLocation(""); setPriority("medium"); setPhotoFile(null);
+      setTitle(""); setDescription(""); setLocation(""); setPriority("medium"); setPhotoFile(null); setCapturedPhoto(null);
     } catch (err: any) {
       toast({ title: "Error", description: err.message, variant: "destructive" });
     } finally {
@@ -571,23 +782,21 @@ function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="issue-title">Title</Label>
-            <Input id="issue-title" data-testid="input-issue-title" value={title} onChange={(e) => setTitle(e.target.value)} required placeholder="Brief issue title" />
+            <Label>Title</Label>
+            <Input data-testid="input-issue-title" value={title} onChange={(e) => setTitle(e.target.value)} required />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="issue-desc">Description</Label>
-            <Textarea id="issue-desc" data-testid="input-issue-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe the issue" />
+            <Label>Description</Label>
+            <Textarea data-testid="input-issue-description" value={description} onChange={(e) => setDescription(e.target.value)} className="resize-none" />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="issue-location">Location</Label>
-            <Input id="issue-location" data-testid="input-issue-location" value={location} onChange={(e) => setLocation(e.target.value)} placeholder="e.g., Building A, Floor 2" />
+            <Label>Location</Label>
+            <Input data-testid="input-issue-location" value={location} onChange={(e) => setLocation(e.target.value)} />
           </div>
           <div className="space-y-2">
             <Label>Priority</Label>
             <Select value={priority} onValueChange={setPriority}>
-              <SelectTrigger data-testid="select-priority">
-                <SelectValue />
-              </SelectTrigger>
+              <SelectTrigger data-testid="select-priority"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="low">Low</SelectItem>
                 <SelectItem value="medium">Medium</SelectItem>
@@ -596,17 +805,37 @@ function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
               </SelectContent>
             </Select>
           </div>
+
           <div className="space-y-2">
             <Label>Photo</Label>
-            <div className="flex items-center gap-2">
-              <Input
-                type="file"
-                accept="image/*"
-                data-testid="input-issue-photo"
-                onChange={(e) => setPhotoFile(e.target.files?.[0] || null)}
-              />
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button type="button" variant="secondary" size="sm" onClick={() => document.getElementById("photo-upload")?.click()} data-testid="button-upload-photo">
+                <Upload className="w-4 h-4 mr-1" />Upload
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={startCamera} data-testid="button-live-camera">
+                <Camera className="w-4 h-4 mr-1" />Live Camera
+              </Button>
+              <input id="photo-upload" type="file" accept="image/*" className="hidden" onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) { setPhotoFile(f); setCapturedPhoto(null); }
+              }} />
             </div>
+            {cameraActive && (
+              <div className="space-y-2">
+                <video ref={videoRef} autoPlay playsInline className="w-full rounded-md max-h-48 object-cover" data-testid="video-camera-preview" />
+                <Button type="button" size="sm" onClick={captureFromCamera} data-testid="button-capture-photo">
+                  <Camera className="w-4 h-4 mr-1" />Capture
+                </Button>
+              </div>
+            )}
+            {capturedPhoto && !cameraActive && (
+              <img src={capturedPhoto} alt="Captured" className="w-full rounded-md max-h-48 object-cover" />
+            )}
+            {photoFile && !capturedPhoto && (
+              <p className="text-xs text-muted-foreground">{photoFile.name}</p>
+            )}
           </div>
+
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <Label>Scribble / Annotation</Label>
@@ -618,17 +847,21 @@ function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
               ref={canvasRef}
               width={400}
               height={200}
-              className="w-full rounded-md border border-border cursor-crosshair"
+              className="w-full border border-border rounded-md cursor-crosshair touch-none"
               onMouseDown={handleCanvasMouseDown}
               onMouseMove={handleCanvasMouseMove}
               onMouseUp={handleCanvasMouseUp}
               onMouseLeave={handleCanvasMouseUp}
+              onTouchStart={handleCanvasTouchStart}
+              onTouchMove={handleCanvasTouchMove}
+              onTouchEnd={handleCanvasMouseUp}
               data-testid="canvas-scribble"
             />
           </div>
+
           <DialogFooter>
-            <Button type="submit" disabled={submitting} data-testid="button-submit-issue">
-              {submitting ? "Submitting..." : "Submit Issue"}
+            <Button type="submit" disabled={submitting || !title} data-testid="button-submit-issue">
+              {submitting ? "Submitting..." : "Report Issue"}
             </Button>
           </DialogFooter>
         </form>
@@ -637,9 +870,8 @@ function CreateIssueDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   );
 }
 
-/* ========== Notify Dialog ========== */
 function NotifyDialog({ issueId, open, onOpenChange }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void }) {
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState("Check the location and verify the issue");
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -652,9 +884,8 @@ function NotifyDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
       queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId] });
       queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId, "log"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      toast({ title: "Notification sent" });
+      toast({ title: "Team notified" });
       onOpenChange(false);
-      setMessage("");
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -664,17 +895,17 @@ function NotifyDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Notify Team</DialogTitle>
-          <DialogDescription className="sr-only">Send a notification about this issue</DialogDescription>
+          <DialogDescription className="sr-only">Send a notification to the team</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">
             <Label>Message</Label>
-            <Textarea data-testid="input-notify-message" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Enter notification message" />
+            <Textarea value={message} onChange={(e) => setMessage(e.target.value)} data-testid="input-notify-message" className="resize-none" />
           </div>
         </div>
         <DialogFooter>
-          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending} data-testid="button-send-notify">
-            <Send className="w-4 h-4 mr-1" />{mutation.isPending ? "Sending..." : "Send"}
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending} data-testid="button-send-notification">
+            {mutation.isPending ? "Sending..." : "Notify"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -682,31 +913,22 @@ function NotifyDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
   );
 }
 
-/* ========== Assign Dialog ========== */
 function AssignDialog({ issueId, open, onOpenChange }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void }) {
   const [dept, setDept] = useState("");
   const [assignedTo, setAssignedTo] = useState("");
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
-  const { data: departments } = useQuery<string[]>({
-    queryKey: ["/api/departments"],
-  });
-
-  const { data: teamMembers } = useQuery<TeamMember[]>({
-    queryKey: ["/api/team-members"],
+  const { data: departments } = useQuery<string[]>({ queryKey: ["/api/departments"] });
+  const { data: members } = useQuery<TeamMember[]>({
+    queryKey: ["/api/team-members", dept],
     queryFn: async () => {
       if (!dept) return [];
-      const res = await fetch(`/api/team-members?dept=${encodeURIComponent(dept)}`, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to fetch team members");
+      const res = await fetch(`/api/team-members?dept=${dept}`, { credentials: "include" });
       return res.json();
     },
     enabled: !!dept,
   });
-
-  useEffect(() => {
-    setAssignedTo("");
-  }, [dept]);
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -719,7 +941,6 @@ function AssignDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       toast({ title: "Issue assigned" });
       onOpenChange(false);
-      setDept(""); setAssignedTo("");
     },
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
@@ -729,31 +950,27 @@ function AssignDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Assign Issue</DialogTitle>
-          <DialogDescription className="sr-only">Select department and team member to assign</DialogDescription>
+          <DialogDescription className="sr-only">Assign the issue to a department and team member</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">
             <Label>Department</Label>
-            <Select value={dept} onValueChange={setDept}>
-              <SelectTrigger data-testid="select-dept">
-                <SelectValue placeholder="Select department" />
-              </SelectTrigger>
+            <Select value={dept} onValueChange={(v) => { setDept(v); setAssignedTo(""); }}>
+              <SelectTrigger data-testid="select-dept"><SelectValue placeholder="Select department" /></SelectTrigger>
               <SelectContent>
-                {(departments || []).map((d) => (
-                  <SelectItem key={d} value={d}>{d}</SelectItem>
+                {departments?.filter(d => d !== "security" && d !== "purchasing").map(d => (
+                  <SelectItem key={d} value={d}>{deptLabel(d)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
-          {dept && (
+          {members && members.length > 0 && (
             <div className="space-y-2">
               <Label>Assign To</Label>
               <Select value={assignedTo} onValueChange={setAssignedTo}>
-                <SelectTrigger data-testid="select-assign-to">
-                  <SelectValue placeholder="Select team member" />
-                </SelectTrigger>
+                <SelectTrigger data-testid="select-member"><SelectValue placeholder="Select member" /></SelectTrigger>
                 <SelectContent>
-                  {(teamMembers || []).map((m) => (
+                  {members.map(m => (
                     <SelectItem key={m.username} value={m.username}>{m.fullName || m.username}</SelectItem>
                   ))}
                 </SelectContent>
@@ -762,7 +979,7 @@ function AssignDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
           )}
         </div>
         <DialogFooter>
-          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || !dept || !assignedTo} data-testid="button-confirm-assign">
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || !dept} data-testid="button-submit-assign">
             {mutation.isPending ? "Assigning..." : "Assign"}
           </Button>
         </DialogFooter>
@@ -771,76 +988,73 @@ function AssignDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
   );
 }
 
-/* ========== Update Status Dialog ========== */
-function UpdateStatusDialog({ issueId, open, onOpenChange, userRole }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void; userRole: string }) {
-  const [status, setStatus] = useState("in_progress");
-  const [notes, setNotes] = useState("");
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
+function ReassignDialog({ issueId, open, onOpenChange }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void }) {
+  const [dept, setDept] = useState("");
+  const [assignedTo, setAssignedTo] = useState("");
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [submitting, setSubmitting] = useState(false);
 
-  async function handleSubmit() {
-    setSubmitting(true);
-    try {
-      const form = new FormData();
-      form.append("status", status);
-      form.append("resolution_notes", notes);
-      if (photoFile) form.append("resolved_photo", photoFile);
+  const { data: departments } = useQuery<string[]>({ queryKey: ["/api/departments"] });
+  const { data: members } = useQuery<TeamMember[]>({
+    queryKey: ["/api/team-members", dept],
+    queryFn: async () => {
+      if (!dept) return [];
+      const res = await fetch(`/api/team-members?dept=${dept}`, { credentials: "include" });
+      return res.json();
+    },
+    enabled: !!dept,
+  });
 
-      const res = await fetch(`/api/issues/${issueId}/update-status`, {
-        method: "POST",
-        body: form,
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error(await res.text());
-
+  const mutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", `/api/issues/${issueId}/reassign`, { dept, assigned_to: assignedTo });
+    },
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/issues"] });
       queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId] });
       queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId, "log"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
-      toast({ title: "Status updated" });
+      toast({ title: "Issue reassigned" });
       onOpenChange(false);
-      setStatus("in_progress"); setNotes(""); setPhotoFile(null);
-    } catch (err: any) {
-      toast({ title: "Error", description: err.message, variant: "destructive" });
-    } finally {
-      setSubmitting(false);
-    }
-  }
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Update Status</DialogTitle>
-          <DialogDescription className="sr-only">Change the status of this issue</DialogDescription>
+          <DialogTitle>Reassign Issue</DialogTitle>
+          <DialogDescription className="sr-only">Reassign the issue to a different department</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label>Status</Label>
-            <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger data-testid="select-status">
-                <SelectValue />
-              </SelectTrigger>
+            <Label>New Department</Label>
+            <Select value={dept} onValueChange={(v) => { setDept(v); setAssignedTo(""); }}>
+              <SelectTrigger data-testid="select-reassign-dept"><SelectValue placeholder="Select department" /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="in_progress">In Progress</SelectItem>
-                <SelectItem value="resolved">Resolved</SelectItem>
+                {departments?.filter(d => d !== "security" && d !== "purchasing").map(d => (
+                  <SelectItem key={d} value={d}>{deptLabel(d)}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-2">
-            <Label>Resolution Notes</Label>
-            <Textarea data-testid="input-resolution-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes about the resolution" />
-          </div>
-          <div className="space-y-2">
-            <Label>Resolution Photo</Label>
-            <Input type="file" accept="image/*" data-testid="input-resolved-photo" onChange={(e) => setPhotoFile(e.target.files?.[0] || null)} />
-          </div>
+          {members && members.length > 0 && (
+            <div className="space-y-2">
+              <Label>Assign To</Label>
+              <Select value={assignedTo} onValueChange={setAssignedTo}>
+                <SelectTrigger data-testid="select-reassign-member"><SelectValue placeholder="Select member" /></SelectTrigger>
+                <SelectContent>
+                  {members.map(m => (
+                    <SelectItem key={m.username} value={m.username}>{m.fullName || m.username}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </div>
         <DialogFooter>
-          <Button onClick={handleSubmit} disabled={submitting} data-testid="button-submit-status">
-            {submitting ? "Updating..." : "Update"}
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || !dept} data-testid="button-submit-reassign">
+            {mutation.isPending ? "Reassigning..." : "Reassign"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -848,21 +1062,603 @@ function UpdateStatusDialog({ issueId, open, onOpenChange, userRole }: { issueId
   );
 }
 
-/* ========== Admin Panel ========== */
-function AdminPanel({
-  users, onCreateUser, onResetPassword, onDeleteUser,
-}: {
-  users: AppUser[]; onCreateUser: () => void; onResetPassword: (id: string) => void; onDeleteUser: (id: string) => void;
-}) {
+function UpdateStatusDialog({ issueId, open, onOpenChange, userRole }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void; userRole: string }) {
+  const [status, setStatus] = useState("in_progress");
+  const [notes, setNotes] = useState("");
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+      }
+    };
+  }, []);
+
+  async function startCamera() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      setCameraActive(true);
+    } catch {
+      toast({ title: "Camera access denied", variant: "destructive" });
+    }
+  }
+
+  function captureFromCamera() {
+    if (!videoRef.current) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = videoRef.current.videoWidth;
+    canvas.height = videoRef.current.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(videoRef.current, 0, 0);
+      const dataUrl = canvas.toDataURL("image/jpeg");
+      setCapturedPhoto(dataUrl);
+      canvas.toBlob((blob) => {
+        if (blob) setPhotoFile(new File([blob], "resolution-capture.jpg", { type: "image/jpeg" }));
+      }, "image/jpeg");
+    }
+    if (streamRef.current) { streamRef.current.getTracks().forEach(t => t.stop()); streamRef.current = null; }
+    setCameraActive(false);
+  }
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const form = new FormData();
+      form.append("status", status);
+      if (notes) form.append("resolution_notes", notes);
+      if (photoFile) form.append("resolved_photo", photoFile);
+
+      await fetch(`/api/issues/${issueId}/update-status`, {
+        method: "POST",
+        body: form,
+        credentials: "include",
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/issues"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId, "log"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      toast({ title: "Status updated" });
+      onOpenChange(false);
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Update Status</DialogTitle>
+          <DialogDescription className="sr-only">Update the issue status</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>Status</Label>
+            <Select value={status} onValueChange={setStatus}>
+              <SelectTrigger data-testid="select-status"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="in_progress">In Progress</SelectItem>
+                <SelectItem value="resolved">Resolved</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2">
+            <Label>Notes</Label>
+            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} data-testid="input-status-notes" className="resize-none" />
+          </div>
+          <div className="space-y-2">
+            <Label>Resolution Photo</Label>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button type="button" variant="secondary" size="sm" onClick={() => document.getElementById("status-photo-upload")?.click()} data-testid="button-upload-resolution-photo">
+                <Upload className="w-4 h-4 mr-1" />Upload
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={startCamera} data-testid="button-resolution-camera">
+                <Camera className="w-4 h-4 mr-1" />Live Camera
+              </Button>
+              <input id="status-photo-upload" type="file" accept="image/*" className="hidden" onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) { setPhotoFile(f); setCapturedPhoto(null); }
+              }} />
+            </div>
+            {cameraActive && (
+              <div className="space-y-2">
+                <video ref={videoRef} autoPlay playsInline className="w-full rounded-md max-h-48 object-cover" />
+                <Button type="button" size="sm" onClick={captureFromCamera}>
+                  <Camera className="w-4 h-4 mr-1" />Capture
+                </Button>
+              </div>
+            )}
+            {capturedPhoto && !cameraActive && <img src={capturedPhoto} alt="Captured" className="w-full rounded-md max-h-32 object-cover" />}
+            {photoFile && !capturedPhoto && <p className="text-xs text-muted-foreground">{photoFile.name}</p>}
+          </div>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending} data-testid="button-submit-status">
+            {mutation.isPending ? "Updating..." : "Update Status"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EscalatePurchasingDialog({ issueId, open, onOpenChange }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void }) {
+  const [reason, setReason] = useState("");
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", `/api/issues/${issueId}/escalate-purchasing`, { reason });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/issues"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId, "log"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/purchase-requests"] });
+      toast({ title: "Escalated to Purchasing" });
+      onOpenChange(false);
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Escalate to Purchasing</DialogTitle>
+          <DialogDescription>Submit a purchase request for items needed to resolve this issue.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Label>Reason / Items Needed</Label>
+            <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Describe items needed and why..." data-testid="input-escalation-reason" className="resize-none" />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || !reason} data-testid="button-submit-escalation">
+            {mutation.isPending ? "Submitting..." : "Submit to Purchasing"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ScribbleOnPhotoDialog({ issueId, open, onOpenChange }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const [imageLoaded, setImageLoaded] = useState(false);
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+
+  const { data: issue } = useQuery<Issue>({
+    queryKey: ["/api/issues", issueId],
+  });
+
+  useEffect(() => {
+    if (!issue?.photo || !canvasRef.current) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      canvas.width = img.width;
+      canvas.height = img.height;
+      ctx.drawImage(img, 0, 0);
+      setImageLoaded(true);
+    };
+    img.src = issue.photo;
+  }, [issue?.photo]);
+
+  const getPos = (e: React.MouseEvent | React.TouchEvent) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    if ("touches" in e) {
+      const touch = e.touches[0];
+      return { x: (touch.clientX - rect.left) * scaleX, y: (touch.clientY - rect.top) * scaleY };
+    }
+    return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
+  };
+
+  const handleDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    setIsDrawing(true);
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    const { x, y } = getPos(e);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  };
+
+  const handleMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (!isDrawing) return;
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    const { x, y } = getPos(e);
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const handleTouchDown = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    setIsDrawing(true);
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    const { x, y } = getPos(e);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    if (!isDrawing) return;
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    const { x, y } = getPos(e);
+    ctx.strokeStyle = "#f97316";
+    ctx.lineWidth = 4;
+    ctx.lineCap = "round";
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const handleUp = () => setIsDrawing(false);
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const dataUrl = canvas.toDataURL("image/png");
+      await apiRequest("POST", `/api/issues/${issueId}/scribble`, { scribble_data: dataUrl });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId] });
+      queryClient.invalidateQueries({ queryKey: ["/api/issues", issueId, "log"] });
+      toast({ title: "Annotation saved" });
+      onOpenChange(false);
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>Annotate Photo</DialogTitle>
+          <DialogDescription>Draw on the photo to indicate the problem area</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          <canvas
+            ref={canvasRef}
+            className="w-full border border-border rounded-md cursor-crosshair touch-none"
+            style={{ maxHeight: "400px", objectFit: "contain" }}
+            onMouseDown={handleDown}
+            onMouseMove={handleMove}
+            onMouseUp={handleUp}
+            onMouseLeave={handleUp}
+            onTouchStart={handleTouchDown}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleUp}
+            data-testid="canvas-annotate"
+          />
+        </div>
+        <DialogFooter>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || !imageLoaded} data-testid="button-save-annotation">
+            {mutation.isPending ? "Saving..." : "Save Annotation"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PurchasingPanel({ pendingPRs }: { pendingPRs: PurchaseRequest[] }) {
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [approveId, setApproveId] = useState<number | null>(null);
+  const [rejectId, setRejectId] = useState<number | null>(null);
+  const [timeframe, setTimeframe] = useState("");
+  const [rejectionReason, setRejectionReason] = useState("");
+
+  const approveMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", `/api/purchase-requests/${approveId}/approve`, { timeframe });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/purchase-requests/pending"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/issues"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      toast({ title: "Purchase request approved" });
+      setApproveId(null);
+      setTimeframe("");
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  const rejectMutation = useMutation({
+    mutationFn: async () => {
+      await apiRequest("POST", `/api/purchase-requests/${rejectId}/reject`, { rejection_reason: rejectionReason });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/purchase-requests/pending"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/issues"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
+      toast({ title: "Purchase request rejected" });
+      setRejectId(null);
+      setRejectionReason("");
+    },
+    onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-bold font-display" data-testid="text-purchasing-heading">Pending Purchase Requests</h2>
+      {pendingPRs.length === 0 ? (
+        <Card>
+          <CardContent className="p-8 text-center text-muted-foreground">
+            <ShoppingCart className="w-10 h-10 mx-auto mb-2 text-muted-foreground/50" />
+            <p>No pending purchase requests</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3">
+          {pendingPRs.map((pr) => (
+            <Card key={pr.id} data-testid={`card-pr-${pr.id}`}>
+              <CardContent className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <p className="font-medium text-foreground">Issue #{pr.issueId}</p>
+                    <p className="text-sm text-muted-foreground">Requested by: {pr.requestedBy}</p>
+                    <p className="text-sm mt-1">{pr.reason}</p>
+                    <p className="text-xs text-muted-foreground mt-1">{pr.createdAt ? format(new Date(pr.createdAt), "MMM d, yyyy HH:mm") : ""}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" onClick={() => setApproveId(pr.id)} data-testid={`button-approve-pr-${pr.id}`}>
+                      <CheckCircle2 className="w-4 h-4 mr-1" />Approve
+                    </Button>
+                    <Button size="sm" variant="destructive" onClick={() => setRejectId(pr.id)} data-testid={`button-reject-pr-${pr.id}`}>
+                      <X className="w-4 h-4 mr-1" />Reject
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <Dialog open={approveId !== null} onOpenChange={() => setApproveId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Approve Purchase</DialogTitle>
+            <DialogDescription>Provide the expected delivery timeframe</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Delivery Timeframe</Label>
+              <Input value={timeframe} onChange={(e) => setTimeframe(e.target.value)} placeholder="e.g. 3-5 business days" data-testid="input-timeframe" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button onClick={() => approveMutation.mutate()} disabled={approveMutation.isPending} data-testid="button-confirm-approve">
+              {approveMutation.isPending ? "Approving..." : "Approve"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={rejectId !== null} onOpenChange={() => setRejectId(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reject Purchase</DialogTitle>
+            <DialogDescription>Provide a reason for rejection</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label>Reason</Label>
+              <Textarea value={rejectionReason} onChange={(e) => setRejectionReason(e.target.value)} data-testid="input-rejection-reason" className="resize-none" />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="destructive" onClick={() => rejectMutation.mutate()} disabled={rejectMutation.isPending || !rejectionReason} data-testid="button-confirm-reject">
+              {rejectMutation.isPending ? "Rejecting..." : "Reject"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+function ReportsPanel() {
+  const { data: deptStats, isLoading } = useQuery<DeptStat[]>({
+    queryKey: ["/api/reports/dept-completion"],
+  });
+  const { toast } = useToast();
+
+  async function exportToExcel() {
+    try {
+      const res = await fetch("/api/reports/dept-completion/export", { credentials: "include" });
+      if (!res.ok) throw new Error("Export failed");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "dept-completion-report.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      toast({ title: "Report downloaded" });
+    } catch {
+      toast({ title: "Export failed", variant: "destructive" });
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <h2 className="text-xl font-bold font-display" data-testid="text-admin-heading">User Management</h2>
-        <Button onClick={onCreateUser} data-testid="button-create-user">
-          <UserPlus className="w-4 h-4 mr-1" />Create User
+        <h2 className="text-xl font-bold font-display" data-testid="text-reports-heading">Department Completion Report</h2>
+        <Button onClick={exportToExcel} data-testid="button-export-report">
+          <Download className="w-4 h-4 mr-1" />Export CSV
         </Button>
       </div>
+
+      {isLoading ? (
+        <div className="space-y-3">
+          {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-16 rounded-md" />)}
+        </div>
+      ) : !deptStats || deptStats.length === 0 ? (
+        <Card>
+          <CardContent className="p-8 text-center text-muted-foreground">
+            <FileSpreadsheet className="w-10 h-10 mx-auto mb-2 text-muted-foreground/50" />
+            <p>No department data available yet</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3">
+          {deptStats.map((ds) => (
+            <Card key={ds.dept} data-testid={`card-dept-stat-${ds.dept}`}>
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between gap-4 flex-wrap mb-2">
+                  <h3 className="font-semibold text-foreground">{deptLabel(ds.dept)}</h3>
+                  <span className="text-lg font-bold text-primary">{ds.percentage}%</span>
+                </div>
+                <div className="w-full bg-muted rounded-md h-2 overflow-hidden">
+                  <div
+                    className="h-full bg-primary rounded-md transition-all"
+                    style={{ width: `${ds.percentage}%` }}
+                  />
+                </div>
+                <div className="flex items-center gap-4 mt-2 text-xs text-muted-foreground flex-wrap">
+                  <span>Total: {ds.total}</span>
+                  <span>Resolved: {ds.resolved}</span>
+                  <span>Pending: {ds.total - ds.resolved}</span>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WeeklyNotificationPanel() {
+  const { toast } = useToast();
+  const [sending, setSending] = useState(false);
+  const [summary, setSummary] = useState<any>(null);
+
+  async function sendWeeklyNotification() {
+    setSending(true);
+    try {
+      const res = await fetch("/api/notifications/weekly", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setSummary(data);
+      toast({ title: "Weekly summary generated", description: data.message });
+    } catch (err: any) {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <h2 className="text-xl font-bold font-display">Weekly Notifications</h2>
+        <Button onClick={sendWeeklyNotification} disabled={sending} data-testid="button-send-weekly">
+          <Mail className="w-4 h-4 mr-1" />
+          {sending ? "Generating..." : "Generate Weekly Summary"}
+        </Button>
+      </div>
+
       <Card>
+        <CardContent className="p-4">
+          <p className="text-sm text-muted-foreground mb-2">
+            Generate a summary of this week's issues to share with all department heads.
+          </p>
+          {summary && (
+            <div className="space-y-3 mt-4">
+              <p className="text-sm font-medium text-foreground">{summary.message}</p>
+              {summary.recipients && summary.recipients.length > 0 && (
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1">Recipients:</p>
+                  <div className="flex gap-2 flex-wrap">
+                    {summary.recipients.map((r: any, i: number) => (
+                      <Badge key={i} variant="secondary" className="text-xs">{r.name} ({r.email || "no email"})</Badge>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {summary.summary && (
+                <div>
+                  <p className="text-xs font-medium text-muted-foreground mb-1">Department Breakdown:</p>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Department</TableHead>
+                        <TableHead>Total</TableHead>
+                        <TableHead>Open</TableHead>
+                        <TableHead>Resolved</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {Object.entries(summary.summary).map(([dept, data]: [string, any]) => (
+                        <TableRow key={dept}>
+                          <TableCell className="font-medium">{deptLabel(dept)}</TableCell>
+                          <TableCell>{data.total}</TableCell>
+                          <TableCell>{data.open}</TableCell>
+                          <TableCell>{data.resolved}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function AdminPanel({ users, onCreateUser, onResetPassword, onDeleteUser }: {
+  users: AppUser[]; onCreateUser: () => void; onResetPassword: (id: string) => void; onDeleteUser: (id: string) => void;
+}) {
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0 pb-2">
+        <CardTitle className="flex items-center gap-2"><User className="w-5 h-5" />User Management</CardTitle>
+        <Button size="sm" onClick={onCreateUser} data-testid="button-create-user">
+          <UserPlus className="w-4 h-4 mr-1" />Add User
+        </Button>
+      </CardHeader>
+      <CardContent>
         <div className="overflow-x-auto">
           <Table>
             <TableHeader>
@@ -870,53 +1666,45 @@ function AdminPanel({
                 <TableHead>Username</TableHead>
                 <TableHead>Full Name</TableHead>
                 <TableHead>Role</TableHead>
-                <TableHead>Department</TableHead>
+                <TableHead>Dept</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {users.map((u) => (
                 <TableRow key={u.id} data-testid={`row-user-${u.id}`}>
-                  <TableCell className="font-medium" data-testid={`text-username-${u.id}`}>{u.username}</TableCell>
+                  <TableCell className="font-medium">{u.username}</TableCell>
                   <TableCell>{u.fullName}</TableCell>
+                  <TableCell><Badge variant="secondary" className="text-xs">{roleLabel(u.role)}</Badge></TableCell>
+                  <TableCell>{u.dept ? deptLabel(u.dept) : "-"}</TableCell>
                   <TableCell>
-                    <Badge variant="outline" className={`role-tag-${u.role} text-xs`} data-testid={`badge-role-${u.id}`}>
-                      {roleLabel(u.role)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell>{u.dept || "-"}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className={u.active ? "text-green-400 border-green-800" : "text-red-400 border-red-800"}>
+                    <Badge variant={u.active ? "default" : "destructive"} className="text-xs">
                       {u.active ? "Active" : "Inactive"}
                     </Badge>
                   </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button variant="ghost" size="icon" onClick={() => onResetPassword(u.id)} data-testid={`button-reset-password-${u.id}`}>
+                  <TableCell>
+                    <div className="flex items-center gap-1">
+                      <Button variant="ghost" size="icon" onClick={() => onResetPassword(u.id)} data-testid={`button-reset-pw-${u.id}`}>
                         <KeyRound className="w-4 h-4" />
                       </Button>
-                      <Button variant="ghost" size="icon" onClick={() => onDeleteUser(u.id)} data-testid={`button-delete-user-${u.id}`}>
-                        <Trash2 className="w-4 h-4 text-destructive" />
-                      </Button>
+                      {u.role !== "super_admin" && (
+                        <Button variant="ghost" size="icon" onClick={() => onDeleteUser(u.id)} data-testid={`button-delete-user-${u.id}`}>
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>
               ))}
-              {users.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">No users found</TableCell>
-                </TableRow>
-              )}
             </TableBody>
           </Table>
         </div>
-      </Card>
-    </div>
+      </CardContent>
+    </Card>
   );
 }
 
-/* ========== Create User Dialog ========== */
 function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -926,10 +1714,6 @@ function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   const [email, setEmail] = useState("");
   const queryClient = useQueryClient();
   const { toast } = useToast();
-
-  const { data: departments } = useQuery<string[]>({
-    queryKey: ["/api/departments"],
-  });
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -949,36 +1733,35 @@ function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Create User</DialogTitle>
-          <DialogDescription className="sr-only">Add a new user to the system</DialogDescription>
+          <DialogDescription className="sr-only">Fill in the user details</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">
             <Label>Username</Label>
-            <Input data-testid="input-new-username" value={username} onChange={(e) => setUsername(e.target.value)} required />
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} data-testid="input-new-username" />
           </div>
           <div className="space-y-2">
             <Label>Password</Label>
-            <Input type="password" data-testid="input-new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} data-testid="input-new-password" />
           </div>
           <div className="space-y-2">
             <Label>Full Name</Label>
-            <Input data-testid="input-new-fullname" value={fullName} onChange={(e) => setFullName(e.target.value)} />
+            <Input value={fullName} onChange={(e) => setFullName(e.target.value)} data-testid="input-new-fullname" />
           </div>
           <div className="space-y-2">
             <Label>Email</Label>
-            <Input type="email" data-testid="input-new-email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Input value={email} onChange={(e) => setEmail(e.target.value)} data-testid="input-new-email" />
           </div>
           <div className="space-y-2">
             <Label>Role</Label>
             <Select value={role} onValueChange={setRole}>
-              <SelectTrigger data-testid="select-new-role">
-                <SelectValue />
-              </SelectTrigger>
+              <SelectTrigger data-testid="select-new-role"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="security_staff">Security Staff</SelectItem>
                 <SelectItem value="security_head">Security Head</SelectItem>
                 <SelectItem value="maintenance_head">Maintenance Head</SelectItem>
                 <SelectItem value="team_member">Team Member</SelectItem>
+                <SelectItem value="purchasing_head">Purchase Head</SelectItem>
                 <SelectItem value="super_admin">Super Admin</SelectItem>
               </SelectContent>
             </Select>
@@ -986,13 +1769,16 @@ function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
           <div className="space-y-2">
             <Label>Department</Label>
             <Select value={dept} onValueChange={setDept}>
-              <SelectTrigger data-testid="select-new-dept">
-                <SelectValue placeholder="Select department" />
-              </SelectTrigger>
+              <SelectTrigger data-testid="select-new-dept"><SelectValue placeholder="Select department" /></SelectTrigger>
               <SelectContent>
-                {(departments || []).map((d) => (
-                  <SelectItem key={d} value={d}>{d}</SelectItem>
-                ))}
+                <SelectItem value="cctv">CCTV</SelectItem>
+                <SelectItem value="civil">Civil</SelectItem>
+                <SelectItem value="mep">MEP</SelectItem>
+                <SelectItem value="it">IT</SelectItem>
+                <SelectItem value="housekeeping">Housekeeping</SelectItem>
+                <SelectItem value="st">ST</SelectItem>
+                <SelectItem value="security">Security</SelectItem>
+                <SelectItem value="purchasing">Purchasing</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1007,7 +1793,6 @@ function CreateUserDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
   );
 }
 
-/* ========== Reset Password Dialog ========== */
 function ResetPasswordDialog({ userId, open, onOpenChange }: { userId: string; open: boolean; onOpenChange: (v: boolean) => void }) {
   const [password, setPassword] = useState("");
   const { toast } = useToast();
@@ -1047,7 +1832,6 @@ function ResetPasswordDialog({ userId, open, onOpenChange }: { userId: string; o
   );
 }
 
-/* ========== Delete User Dialog ========== */
 function DeleteUserDialog({ userId, open, onOpenChange }: { userId: string; open: boolean; onOpenChange: (v: boolean) => void }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -1082,7 +1866,6 @@ function DeleteUserDialog({ userId, open, onOpenChange }: { userId: string; open
   );
 }
 
-/* ========== Danger Zone ========== */
 function DangerZone({ onClearIssues }: { onClearIssues: () => void }) {
   return (
     <Card className="border-destructive/30">
@@ -1101,7 +1884,6 @@ function DangerZone({ onClearIssues }: { onClearIssues: () => void }) {
   );
 }
 
-/* ========== Clear Issues Dialog ========== */
 function ClearIssuesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -1137,7 +1919,6 @@ function ClearIssuesDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   );
 }
 
-/* ========== Dashboard Skeleton ========== */
 function DashboardSkeleton() {
   return (
     <div className="min-h-screen bg-background">
