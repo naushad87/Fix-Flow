@@ -185,3 +185,23 @@ export class DatabaseStorage implements IStorage {
 }
 
 export const storage = new DatabaseStorage();
+
+export async function seedDefaultUsers() {
+  const existing = await db.select({ id: users.id }).from(users).limit(1);
+  if (existing.length > 0) return;
+
+  const defaultUsers = [
+    { username: "admin", password: "admin", role: "super_admin", dept: "", fullName: "Super Admin", email: "admin@fixflow.com" },
+    { username: "sec_head", password: "pass123", role: "security_head", dept: "security", fullName: "Security Head", email: "sechead@fixflow.com" },
+    { username: "sec_staff1", password: "pass123", role: "security_staff", dept: "security", fullName: "Security Staff 1", email: "secstaff1@fixflow.com" },
+    { username: "maint_head", password: "pass456", role: "maintenance_head", dept: "maintenance", fullName: "Maintenance Head", email: "mainthead@fixflow.com" },
+    { username: "team_elec", password: "pass789", role: "team_member", dept: "electrical", fullName: "Electrical Team", email: "elec@fixflow.com" },
+    { username: "team_plumb", password: "pass789", role: "team_member", dept: "plumbing", fullName: "Plumbing Team", email: "plumb@fixflow.com" },
+    { username: "team_hvac", password: "pass789", role: "team_member", dept: "hvac", fullName: "HVAC Team", email: "hvac@fixflow.com" },
+  ];
+
+  for (const u of defaultUsers) {
+    await storage.createUser(u);
+  }
+  console.log("Default users seeded successfully");
+}
