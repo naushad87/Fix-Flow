@@ -1,122 +1,186 @@
 import { db } from "./db";
-import { 
-  requests, comments, users,
-  type Request, type InsertRequest, type Comment, type InsertComment,
-  type User
+import {
+  users, issues, activityLog,
+  type User, type Issue, type ActivityLog,
 } from "@shared/schema";
-import { eq, desc, and } from "drizzle-orm";
+import { eq, desc, and, or, sql } from "drizzle-orm";
+import crypto from "crypto";
+
+function hashPassword(pw: string): string {
+  return crypto.createHash("sha256").update(pw).digest("hex");
+}
 
 export interface IStorage {
-  // Requests
-  getRequests(filters?: { 
-    status?: string, 
-    priority?: string, 
-    assignedTo?: string, 
-    createdBy?: string 
-  }): Promise<(Request & { creator: User, assignee: User | null })[]>;
-  getRequest(id: number): Promise<(Request & { 
-    creator: User, 
-    assignee: User | null,
-    comments: (Comment & { author: User })[]
-  }) | undefined>;
-  createRequest(request: InsertRequest): Promise<Request>;
-  updateRequest(id: number, request: Partial<InsertRequest>): Promise<Request>;
-  deleteRequest(id: number): Promise<void>;
-
-  // Comments
-  createComment(comment: InsertComment): Promise<Comment & { author: User }>;
-  getComments(requestId: number): Promise<(Comment & { author: User })[]>;
-
-  // Users
-  getUsers(): Promise<User[]>;
+  authenticateUser(username: string, password: string): Promise<User | null>;
   getUser(id: string): Promise<User | undefined>;
+  getUserByUsername(username: string): Promise<User | undefined>;
+  getUsers(): Promise<User[]>;
+  createUser(data: { username: string; password: string; role: string; dept?: string; fullName?: string; email?: string }): Promise<User>;
+  updateUser(id: string, data: { role: string; dept: string; fullName: string; email: string; active: boolean }): Promise<User>;
+  deleteUser(id: string): Promise<void>;
+  resetPassword(id: string, password: string): Promise<void>;
+
+  getIssues(userRole: string, username: string, dept: string): Promise<Issue[]>;
+  getIssue(id: number): Promise<Issue | undefined>;
+  createIssue(data: Partial<Issue>): Promise<Issue>;
+  updateIssue(id: number, data: Partial<Issue>): Promise<Issue>;
+
+  logActivity(issueId: number, action: string, performedBy: string, details?: string): Promise<void>;
+  getActivityLog(issueId: number): Promise<ActivityLog[]>;
+
+  getStats(): Promise<{ statusCounts: { status: string; count: number }[]; priorityCounts: { priority: string; count: number }[]; total: number }>;
+  getDepartments(): Promise<string[]>;
+  getTeamMembers(dept?: string): Promise<{ username: string; fullName: string | null; dept: string | null }[]>;
+  clearIssues(): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
-  async getRequests(filters?: { 
-    status?: string, 
-    priority?: string, 
-    assignedTo?: string, 
-    createdBy?: string 
-  }) {
-    const query = db.query.requests.findMany({
-      with: {
-        creator: true,
-        assignee: true,
-      },
-      orderBy: desc(requests.createdAt),
-      where: (fields, { eq, and }) => {
-        const conditions = [];
-        if (filters?.status) conditions.push(eq(fields.status, filters.status as any));
-        if (filters?.priority) conditions.push(eq(fields.priority, filters.priority as any));
-        if (filters?.assignedTo) conditions.push(eq(fields.assignedTo, filters.assignedTo));
-        if (filters?.createdBy) conditions.push(eq(fields.createdBy, filters.createdBy));
-        return and(...conditions);
-      }
-    });
-    return query;
+  async authenticateUser(username: string, password: string): Promise<User | null> {
+    const hash = hashPassword(password);
+    const [user] = await db.select().from(users)
+      .where(and(eq(users.username, username), eq(users.password, hash), eq(users.active, true)));
+    return user || null;
   }
 
-  async getRequest(id: number) {
-    const request = await db.query.requests.findFirst({
-      where: eq(requests.id, id),
-      with: {
-        creator: true,
-        assignee: true,
-        comments: {
-          with: {
-            author: true
-          },
-          orderBy: desc(comments.createdAt)
-        }
-      }
-    });
-    return request;
+  async getUser(id: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.id, id));
+    return user;
   }
 
-  async createRequest(request: InsertRequest) {
-    const [newRequest] = await db.insert(requests).values(request).returning();
-    return newRequest;
+  async getUserByUsername(username: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.username, username));
+    return user;
   }
 
-  async updateRequest(id: number, updates: Partial<InsertRequest>) {
-    const [updated] = await db
-      .update(requests)
-      .set({ ...updates, updatedAt: new Date() })
-      .where(eq(requests.id, id))
-      .returning();
-    return updated;
-  }
-
-  async deleteRequest(id: number) {
-    await db.delete(comments).where(eq(comments.requestId, id));
-    await db.delete(requests).where(eq(requests.id, id));
-  }
-
-  async createComment(comment: InsertComment) {
-    const [newComment] = await db.insert(comments).values(comment).returning();
-    // Return with author for immediate UI update
-    const author = await this.getUser(newComment.userId);
-    return { ...newComment, author: author! };
-  }
-
-  async getComments(requestId: number) {
-    return db.query.comments.findMany({
-      where: eq(comments.requestId, requestId),
-      with: {
-        author: true
-      },
-      orderBy: desc(comments.createdAt)
-    });
-  }
-
-  async getUsers() {
+  async getUsers(): Promise<User[]> {
     return db.select().from(users);
   }
 
-  async getUser(id: string) {
-    const [user] = await db.select().from(users).where(eq(users.id, id));
+  async createUser(data: { username: string; password: string; role: string; dept?: string; fullName?: string; email?: string }): Promise<User> {
+    const [user] = await db.insert(users).values({
+      username: data.username,
+      password: hashPassword(data.password),
+      role: data.role,
+      dept: data.dept || "",
+      fullName: data.fullName || "",
+      email: data.email || "",
+    }).returning();
     return user;
+  }
+
+  async updateUser(id: string, data: { role: string; dept: string; fullName: string; email: string; active: boolean }): Promise<User> {
+    const [updated] = await db.update(users).set({
+      role: data.role,
+      dept: data.dept,
+      fullName: data.fullName,
+      email: data.email,
+      active: data.active,
+    }).where(eq(users.id, id)).returning();
+    return updated;
+  }
+
+  async deleteUser(id: string): Promise<void> {
+    await db.delete(users).where(and(eq(users.id, id)));
+  }
+
+  async resetPassword(id: string, password: string): Promise<void> {
+    await db.update(users).set({ password: hashPassword(password) }).where(eq(users.id, id));
+  }
+
+  async getIssues(userRole: string, username: string, dept: string): Promise<Issue[]> {
+    if (userRole === "security_staff") {
+      return db.select().from(issues).where(eq(issues.submittedBy, username)).orderBy(desc(issues.createdAt));
+    } else if (userRole === "team_member") {
+      return db.select().from(issues)
+        .where(or(eq(issues.dept, dept), eq(issues.assignedTo, username)))
+        .orderBy(desc(issues.createdAt));
+    }
+    return db.select().from(issues).orderBy(desc(issues.createdAt));
+  }
+
+  async getIssue(id: number): Promise<Issue | undefined> {
+    const [issue] = await db.select().from(issues).where(eq(issues.id, id));
+    return issue;
+  }
+
+  async createIssue(data: Partial<Issue>): Promise<Issue> {
+    const [issue] = await db.insert(issues).values({
+      title: data.title!,
+      description: data.description || "",
+      location: data.location || "",
+      priority: data.priority || "medium",
+      status: "open",
+      photo: data.photo || "",
+      scribbleData: data.scribbleData || "",
+      submittedBy: data.submittedBy!,
+    }).returning();
+    return issue;
+  }
+
+  async updateIssue(id: number, data: Partial<Issue>): Promise<Issue> {
+    const [updated] = await db.update(issues).set({
+      ...data,
+      updatedAt: new Date(),
+    }).where(eq(issues.id, id)).returning();
+    return updated;
+  }
+
+  async logActivity(issueId: number, action: string, performedBy: string, details: string = ""): Promise<void> {
+    await db.insert(activityLog).values({ issueId, action, performedBy, details });
+  }
+
+  async getActivityLog(issueId: number): Promise<ActivityLog[]> {
+    return db.select().from(activityLog)
+      .where(eq(activityLog.issueId, issueId))
+      .orderBy(desc(activityLog.createdAt));
+  }
+
+  async getStats() {
+    const statusCounts = await db.select({
+      status: issues.status,
+      count: sql<number>`count(*)::int`,
+    }).from(issues).groupBy(issues.status);
+
+    const priorityCounts = await db.select({
+      priority: issues.priority,
+      count: sql<number>`count(*)::int`,
+    }).from(issues).groupBy(issues.priority);
+
+    const [totalRow] = await db.select({
+      total: sql<number>`count(*)::int`,
+    }).from(issues);
+
+    return { statusCounts, priorityCounts, total: totalRow?.total || 0 };
+  }
+
+  async getDepartments(): Promise<string[]> {
+    const rows = await db.selectDistinct({ dept: users.dept })
+      .from(users)
+      .where(and(sql`${users.dept} != ''`, eq(users.active, true)));
+    return rows.map(r => r.dept!).filter(Boolean);
+  }
+
+  async getTeamMembers(dept?: string) {
+    let query = db.select({
+      username: users.username,
+      fullName: users.fullName,
+      dept: users.dept,
+    }).from(users).where(and(eq(users.role, "team_member"), eq(users.active, true)));
+
+    if (dept) {
+      query = db.select({
+        username: users.username,
+        fullName: users.fullName,
+        dept: users.dept,
+      }).from(users).where(and(eq(users.role, "team_member"), eq(users.active, true), eq(users.dept, dept)));
+    }
+
+    return query;
+  }
+
+  async clearIssues(): Promise<void> {
+    await db.delete(activityLog);
+    await db.delete(issues);
   }
 }
 

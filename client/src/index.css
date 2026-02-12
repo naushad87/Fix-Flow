@@ -8,67 +8,65 @@
   --font-display: 'Outfit', sans-serif;
   --font-body: 'Inter', sans-serif;
 
-  /* Clean Professional Palette - Blue & Gray */
-  --background: 210 40% 98%;
-  --foreground: 222 47% 11%;
+  --background: 222 47% 5%;
+  --foreground: 213 31% 91%;
 
-  --card: 0 0% 100%;
-  --card-foreground: 222 47% 11%;
+  --card: 220 43% 9%;
+  --card-foreground: 213 31% 91%;
 
-  --popover: 0 0% 100%;
-  --popover-foreground: 222 47% 11%;
+  --popover: 220 43% 9%;
+  --popover-foreground: 213 31% 91%;
 
-  /* Primary Blue - Trustworthy & Professional */
-  --primary: 221 83% 53%;
-  --primary-foreground: 210 40% 98%;
+  --primary: 25 95% 53%;
+  --primary-foreground: 0 0% 100%;
 
-  --secondary: 210 40% 96%;
-  --secondary-foreground: 222 47% 11%;
+  --secondary: 220 37% 14%;
+  --secondary-foreground: 213 31% 91%;
 
-  --muted: 210 40% 96%;
+  --muted: 220 37% 14%;
   --muted-foreground: 215 16% 47%;
 
-  --accent: 210 40% 96%;
-  --accent-foreground: 222 47% 11%;
+  --accent: 220 37% 14%;
+  --accent-foreground: 213 31% 91%;
 
   --destructive: 0 84% 60%;
-  --destructive-foreground: 210 40% 98%;
+  --destructive-foreground: 0 0% 100%;
 
-  --border: 214 32% 91%;
-  --input: 214 32% 91%;
-  --ring: 221 83% 53%;
+  --border: 217 33% 17%;
+  --input: 217 33% 17%;
+  --ring: 25 95% 53%;
 
   --radius: 0.75rem;
 }
 
 .dark {
-  --background: 222 47% 11%;
-  --foreground: 210 40% 98%;
+  --background: 222 47% 5%;
+  --foreground: 213 31% 91%;
 
-  --card: 222 47% 13%;
-  --card-foreground: 210 40% 98%;
+  --card: 220 43% 9%;
+  --card-foreground: 213 31% 91%;
 
-  --popover: 222 47% 13%;
-  --popover-foreground: 210 40% 98%;
+  --popover: 220 43% 9%;
+  --popover-foreground: 213 31% 91%;
 
-  --primary: 217 91% 60%;
-  --primary-foreground: 222 47% 11%;
+  --primary: 25 95% 53%;
+  --primary-foreground: 0 0% 100%;
 
-  --secondary: 217 19% 27%;
-  --secondary-foreground: 210 40% 98%;
+  --secondary: 220 37% 14%;
+  --secondary-foreground: 213 31% 91%;
 
-  --muted: 217 19% 27%;
-  --muted-foreground: 215 20% 65%;
+  --muted: 220 37% 14%;
+  --muted-foreground: 215 16% 47%;
 
-  --accent: 217 19% 27%;
-  --accent-foreground: 210 40% 98%;
+  --accent: 220 37% 14%;
+  --accent-foreground: 213 31% 91%;
 
-  --destructive: 0 62% 30%;
-  --destructive-foreground: 210 40% 98%;
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 100%;
 
-  --border: 217 19% 27%;
-  --input: 217 19% 27%;
-  --ring: 224 76% 48%;
+  --border: 217 33% 17%;
+  --input: 217 33% 17%;
+  --ring: 25 95% 53%;
 }
 
 @layer base {
@@ -98,29 +96,55 @@
 }
 
 /* Status Badge Colors */
-.status-badge-pending {
-  @apply bg-yellow-100 text-yellow-800 border-yellow-200 dark:bg-yellow-900/30 dark:text-yellow-400 dark:border-yellow-800;
+.status-badge-open {
+  @apply bg-orange-900/30 text-orange-400 border-orange-800;
+}
+.status-badge-notified {
+  @apply bg-yellow-900/30 text-yellow-400 border-yellow-800;
+}
+.status-badge-verified {
+  @apply bg-purple-900/30 text-purple-400 border-purple-800;
+}
+.status-badge-assigned {
+  @apply bg-blue-900/30 text-blue-400 border-blue-800;
 }
 .status-badge-in_progress {
-  @apply bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900/30 dark:text-blue-400 dark:border-blue-800;
+  @apply bg-cyan-900/30 text-cyan-400 border-cyan-800;
 }
-.status-badge-completed {
-  @apply bg-green-100 text-green-800 border-green-200 dark:bg-green-900/30 dark:text-green-400 dark:border-green-800;
+.status-badge-resolved {
+  @apply bg-green-900/30 text-green-400 border-green-800;
 }
-.status-badge-rejected {
-  @apply bg-red-100 text-red-800 border-red-200 dark:bg-red-900/30 dark:text-red-400 dark:border-red-800;
+.status-badge-closed {
+  @apply bg-slate-900/30 text-slate-400 border-slate-700;
 }
 
 /* Priority Badge Colors */
-.priority-badge-urgent {
-  @apply text-red-600 bg-red-50 border-red-100 dark:text-red-400 dark:bg-red-950/30 dark:border-red-900;
-}
-.priority-badge-high {
-  @apply text-orange-600 bg-orange-50 border-orange-100 dark:text-orange-400 dark:bg-orange-950/30 dark:border-orange-900;
+.priority-badge-low {
+  @apply bg-slate-900/30 text-slate-400 border-slate-700;
 }
 .priority-badge-medium {
-  @apply text-yellow-600 bg-yellow-50 border-yellow-100 dark:text-yellow-400 dark:bg-yellow-950/30 dark:border-yellow-900;
+  @apply bg-yellow-900/30 text-yellow-400 border-yellow-800;
 }
-.priority-badge-low {
-  @apply text-slate-600 bg-slate-50 border-slate-100 dark:text-slate-400 dark:bg-slate-900/30 dark:border-slate-800;
+.priority-badge-high {
+  @apply bg-orange-900/30 text-orange-400 border-orange-800;
+}
+.priority-badge-critical {
+  @apply bg-red-900/30 text-red-400 border-red-800;
+}
+
+/* Role Tag Colors */
+.role-tag-super_admin {
+  @apply bg-red-900/30 text-red-400 border-red-800;
+}
+.role-tag-security_head {
+  @apply bg-purple-900/30 text-purple-400 border-purple-800;
+}
+.role-tag-security_staff {
+  @apply bg-blue-900/30 text-blue-400 border-blue-800;
+}
+.role-tag-maintenance_head {
+  @apply bg-amber-900/30 text-amber-400 border-amber-800;
+}
+.role-tag-team_member {
+  @apply bg-emerald-900/30 text-emerald-400 border-emerald-800;
 }

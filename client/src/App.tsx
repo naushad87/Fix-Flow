@@ -6,13 +6,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 
-import Landing from "@/pages/Landing";
+import Login from "@/pages/Login";
 import Dashboard from "@/pages/Dashboard";
-import RequestDetails from "@/pages/RequestDetails";
-import AllRequests from "@/pages/AllRequests";
 import NotFound from "@/pages/not-found";
 
-// Wrapper for protected routes
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
   const { user, isLoading } = useAuth();
 
@@ -34,20 +31,10 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
 function Router() {
   return (
     <Switch>
-      <Route path="/" component={Landing} />
-      
+      <Route path="/" component={Login} />
       <Route path="/dashboard">
         <ProtectedRoute component={Dashboard} />
       </Route>
-      
-      <Route path="/requests">
-        <ProtectedRoute component={AllRequests} />
-      </Route>
-      
-      <Route path="/requests/:id">
-        <ProtectedRoute component={RequestDetails} />
-      </Route>
-      
       <Route component={NotFound} />
     </Switch>
   );
