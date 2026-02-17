@@ -18,7 +18,8 @@ import {
   Wrench, LogOut, Plus, BarChart3, AlertCircle, Clock, CheckCircle2,
   MapPin, Calendar, User, Shield, Upload, Pencil, Send, UserPlus,
   Trash2, KeyRound, AlertTriangle, Eye, Activity, X, Camera,
-  RefreshCcw, ShoppingCart, FileSpreadsheet, Mail, Download
+  RefreshCcw, ShoppingCart, FileSpreadsheet, Mail, Download,
+  Circle, Square, ArrowRight, Type, Undo2, Eraser, Paintbrush, Minus
 } from "lucide-react";
 import { format } from "date-fns";
 
@@ -460,7 +461,7 @@ function IssueDetailDialog({
   const canUpdateStatus = (userRole === "team_member" || userRole === "super_admin") && (issue.status === "assigned" || issue.status === "in_progress" || issue.status === "purchasing_approved");
   const canClose = userRole === "super_admin" && issue.status === "resolved";
   const canEscalate = (userRole === "team_member" || userRole === "super_admin") && (issue.status === "assigned" || issue.status === "in_progress");
-  const canScribble = (userRole === "security_head" || userRole === "super_admin") && issue.photo;
+  const canScribble = (userRole === "security_head" || userRole === "super_admin");
 
   return (
     <Dialog open onOpenChange={() => onClose()}>
@@ -1237,10 +1238,20 @@ function EscalatePurchasingDialog({ issueId, open, onOpenChange }: { issueId: nu
   );
 }
 
+type DrawTool = "pen" | "circle" | "rectangle" | "arrow" | "line" | "text";
+
 function ScribbleOnPhotoDialog({ issueId, open, onOpenChange }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [imageLoaded, setImageLoaded] = useState(false);
+  const [tool, setTool] = useState<DrawTool>("pen");
+  const [color, setColor] = useState("#f97316");
+  const [brushSize, setBrushSize] = useState(4);
+  const [startPos, setStartPos] = useState<{ x: number; y: number } | null>(null);
+  const [history, setHistory] = useState<ImageData[]>([]);
+  const [textInput, setTextInput] = useState("");
+  const [textPos, setTextPos] = useState<{ x: number; y: number } | null>(null);
+  const bgImageRef = useRef<HTMLImageElement | null>(null);
   const queryClient = useQueryClient();
   const { toast } = useToast();
 
@@ -1248,11 +1259,38 @@ function ScribbleOnPhotoDialog({ issueId, open, onOpenChange }: { issueId: numbe
     queryKey: ["/api/issues", issueId],
   });
 
+  const saveSnapshot = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    setHistory(prev => [...prev.slice(-20), snap]);
+  }, []);
+
+  const [canvasReady, setCanvasReady] = useState(false);
+  const canvasCallbackRef = useCallback((node: HTMLCanvasElement | null) => {
+    canvasRef.current = node;
+    if (node) setCanvasReady(true);
+  }, []);
+
   useEffect(() => {
-    if (!issue?.photo || !canvasRef.current) return;
+    if (!canvasReady || !canvasRef.current || imageLoaded) return;
     const canvas = canvasRef.current;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+
+    const photoSrc = issue?.photo?.trim();
+    if (!photoSrc) {
+      canvas.width = 800;
+      canvas.height = 600;
+      ctx.fillStyle = "#1a1a2e";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      setImageLoaded(true);
+      setHistory([]);
+      saveSnapshot();
+      return;
+    }
 
     const img = new Image();
     img.crossOrigin = "anonymous";
@@ -1260,10 +1298,22 @@ function ScribbleOnPhotoDialog({ issueId, open, onOpenChange }: { issueId: numbe
       canvas.width = img.width;
       canvas.height = img.height;
       ctx.drawImage(img, 0, 0);
+      bgImageRef.current = img;
       setImageLoaded(true);
+      setHistory([]);
+      saveSnapshot();
     };
-    img.src = issue.photo;
-  }, [issue?.photo]);
+    img.onerror = () => {
+      canvas.width = 800;
+      canvas.height = 600;
+      ctx.fillStyle = "#1a1a2e";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      setImageLoaded(true);
+      setHistory([]);
+      saveSnapshot();
+    };
+    img.src = photoSrc;
+  }, [canvasReady, issue?.photo, saveSnapshot, imageLoaded]);
 
   const getPos = (e: React.MouseEvent | React.TouchEvent) => {
     const canvas = canvasRef.current;
@@ -1278,51 +1328,140 @@ function ScribbleOnPhotoDialog({ issueId, open, onOpenChange }: { issueId: numbe
     return { x: (e.clientX - rect.left) * scaleX, y: (e.clientY - rect.top) * scaleY };
   };
 
-  const handleDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const restoreSnapshot = useCallback(() => {
+    if (history.length === 0) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.putImageData(history[history.length - 1], 0, 0);
+  }, [history]);
+
+  const handleDown = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    if ("touches" in e) e.preventDefault();
+    const pos = getPos(e);
+
+    if (tool === "text") {
+      setTextPos(pos);
+      return;
+    }
+
     setIsDrawing(true);
-    const ctx = canvasRef.current?.getContext("2d");
-    if (!ctx) return;
-    const { x, y } = getPos(e);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
+    setStartPos(pos);
+    saveSnapshot();
+
+    if (tool === "pen") {
+      const ctx = canvasRef.current?.getContext("2d");
+      if (!ctx) return;
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = brushSize;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+    }
   };
 
-  const handleMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing) return;
-    const ctx = canvasRef.current?.getContext("2d");
+  const handleMove = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
+    if ("touches" in e) e.preventDefault();
+    if (!isDrawing || !startPos) return;
+    const pos = getPos(e);
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const { x, y } = getPos(e);
-    ctx.strokeStyle = "#f97316";
-    ctx.lineWidth = 4;
+
+    if (tool === "pen") {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = brushSize;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+      return;
+    }
+
+    restoreSnapshot();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = brushSize;
     ctx.lineCap = "round";
-    ctx.lineTo(x, y);
-    ctx.stroke();
+    ctx.lineJoin = "round";
+
+    if (tool === "circle") {
+      const rx = Math.abs(pos.x - startPos.x) / 2;
+      const ry = Math.abs(pos.y - startPos.y) / 2;
+      const cx = (pos.x + startPos.x) / 2;
+      const cy = (pos.y + startPos.y) / 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (tool === "rectangle") {
+      ctx.beginPath();
+      ctx.strokeRect(startPos.x, startPos.y, pos.x - startPos.x, pos.y - startPos.y);
+    } else if (tool === "arrow") {
+      const headLen = Math.max(15, brushSize * 4);
+      const angle = Math.atan2(pos.y - startPos.y, pos.x - startPos.x);
+      ctx.beginPath();
+      ctx.moveTo(startPos.x, startPos.y);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(pos.x, pos.y);
+      ctx.lineTo(pos.x - headLen * Math.cos(angle - Math.PI / 6), pos.y - headLen * Math.sin(angle - Math.PI / 6));
+      ctx.moveTo(pos.x, pos.y);
+      ctx.lineTo(pos.x - headLen * Math.cos(angle + Math.PI / 6), pos.y - headLen * Math.sin(angle + Math.PI / 6));
+      ctx.stroke();
+    } else if (tool === "line") {
+      ctx.beginPath();
+      ctx.moveTo(startPos.x, startPos.y);
+      ctx.lineTo(pos.x, pos.y);
+      ctx.stroke();
+    }
   };
 
-  const handleTouchDown = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    setIsDrawing(true);
+  const handleUp = () => {
+    if (isDrawing) {
+      setIsDrawing(false);
+      setStartPos(null);
+      saveSnapshot();
+    }
+  };
+
+  const handleTextSubmit = () => {
+    if (!textPos || !textInput.trim()) return;
     const ctx = canvasRef.current?.getContext("2d");
     if (!ctx) return;
-    const { x, y } = getPos(e);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
+    saveSnapshot();
+    ctx.font = `bold ${Math.max(16, brushSize * 5)}px Inter, sans-serif`;
+    ctx.fillStyle = color;
+    ctx.fillText(textInput, textPos.x, textPos.y);
+    setTextInput("");
+    setTextPos(null);
+    setTimeout(saveSnapshot, 10);
   };
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    if (!isDrawing) return;
-    const ctx = canvasRef.current?.getContext("2d");
+  const handleUndo = () => {
+    if (history.length <= 1) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const { x, y } = getPos(e);
-    ctx.strokeStyle = "#f97316";
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
-    ctx.lineTo(x, y);
-    ctx.stroke();
+    const newHistory = [...history];
+    newHistory.pop();
+    const prev = newHistory[newHistory.length - 1];
+    ctx.putImageData(prev, 0, 0);
+    setHistory(newHistory);
   };
 
-  const handleUp = () => setIsDrawing(false);
+  const handleClear = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !bgImageRef.current) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bgImageRef.current, 0, 0);
+    saveSnapshot();
+  };
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -1340,30 +1479,109 @@ function ScribbleOnPhotoDialog({ issueId, open, onOpenChange }: { issueId: numbe
     onError: (err: any) => toast({ title: "Error", description: err.message, variant: "destructive" }),
   });
 
+  const colors = ["#f97316", "#ef4444", "#22c55e", "#3b82f6", "#eab308", "#ffffff", "#000000"];
+  const sizes = [2, 4, 6, 8, 12];
+  const tools: { id: DrawTool; icon: typeof Pencil; label: string }[] = [
+    { id: "pen", icon: Paintbrush, label: "Freehand" },
+    { id: "circle", icon: Circle, label: "Circle" },
+    { id: "rectangle", icon: Square, label: "Rectangle" },
+    { id: "arrow", icon: ArrowRight, label: "Arrow" },
+    { id: "line", icon: Minus, label: "Line" },
+    { id: "text", icon: Type, label: "Text" },
+  ];
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Annotate Photo</DialogTitle>
-          <DialogDescription>Draw on the photo to indicate the problem area</DialogDescription>
+          <DialogTitle>Paint / Annotate Photo</DialogTitle>
+          <DialogDescription>Use drawing tools to mark the issue on the photo</DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <div className="space-y-3">
+          <div className="flex items-center gap-1 flex-wrap" data-testid="paint-toolbar">
+            {tools.map((t) => (
+              <Button
+                key={t.id}
+                size="icon"
+                variant={tool === t.id ? "default" : "ghost"}
+                className={tool === t.id ? "toggle-elevate toggle-elevated" : ""}
+                onClick={() => { setTool(t.id); setTextPos(null); }}
+                title={t.label}
+                data-testid={`tool-${t.id}`}
+              >
+                <t.icon className="w-4 h-4" />
+              </Button>
+            ))}
+            <div className="w-px h-6 bg-border mx-1" />
+            <Button size="icon" variant="ghost" onClick={handleUndo} title="Undo" disabled={history.length <= 1} data-testid="button-undo">
+              <Undo2 className="w-4 h-4" />
+            </Button>
+            <Button size="icon" variant="ghost" onClick={handleClear} title="Clear All" data-testid="button-clear-paint">
+              <Eraser className="w-4 h-4" />
+            </Button>
+            <div className="w-px h-6 bg-border mx-1" />
+            <div className="flex items-center gap-1">
+              {colors.map((c) => (
+                <button
+                  key={c}
+                  className={`w-6 h-6 rounded-full border-2 transition-transform ${color === c ? "border-foreground scale-110" : "border-transparent"}`}
+                  style={{ backgroundColor: c }}
+                  onClick={() => setColor(c)}
+                  title={c}
+                  data-testid={`color-${c.replace("#", "")}`}
+                />
+              ))}
+            </div>
+            <div className="w-px h-6 bg-border mx-1" />
+            <div className="flex items-center gap-1">
+              {sizes.map((s) => (
+                <Button
+                  key={s}
+                  size="icon"
+                  variant={brushSize === s ? "default" : "ghost"}
+                  className={`${brushSize === s ? "toggle-elevate toggle-elevated" : ""}`}
+                  onClick={() => setBrushSize(s)}
+                  title={`Size ${s}`}
+                  data-testid={`brush-size-${s}`}
+                >
+                  <div className="rounded-full bg-current" style={{ width: Math.max(4, s), height: Math.max(4, s) }} />
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {textPos && tool === "text" && (
+            <div className="flex items-center gap-2">
+              <Input
+                value={textInput}
+                onChange={(e) => setTextInput(e.target.value)}
+                placeholder="Type text to add..."
+                className="flex-1"
+                autoFocus
+                onKeyDown={(e) => { if (e.key === "Enter") handleTextSubmit(); }}
+                data-testid="input-annotation-text"
+              />
+              <Button size="sm" onClick={handleTextSubmit} data-testid="button-add-text">Add Text</Button>
+            </div>
+          )}
+
           <canvas
-            ref={canvasRef}
-            className="w-full border border-border rounded-md cursor-crosshair touch-none"
-            style={{ maxHeight: "400px", objectFit: "contain" }}
+            ref={canvasCallbackRef}
+            className="w-full border border-border rounded-md touch-none"
+            style={{ maxHeight: "450px", objectFit: "contain", cursor: tool === "text" ? "text" : "crosshair" }}
             onMouseDown={handleDown}
             onMouseMove={handleMove}
             onMouseUp={handleUp}
             onMouseLeave={handleUp}
-            onTouchStart={handleTouchDown}
-            onTouchMove={handleTouchMove}
+            onTouchStart={handleDown}
+            onTouchMove={handleMove}
             onTouchEnd={handleUp}
             data-testid="canvas-annotate"
           />
         </div>
-        <DialogFooter>
-          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || !imageLoaded} data-testid="button-save-annotation">
+        <DialogFooter className="gap-2">
+          <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={() => mutation.mutate()} disabled={mutation.isPending || (!imageLoaded && history.length === 0)} data-testid="button-save-annotation">
             {mutation.isPending ? "Saving..." : "Save Annotation"}
           </Button>
         </DialogFooter>
