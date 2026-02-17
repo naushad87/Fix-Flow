@@ -5,20 +5,16 @@ import { loginSchema, createUserSchema, updateUserSchema } from "@shared/routes"
 import { DEPARTMENTS } from "@shared/schema";
 import { z } from "zod";
 import multer from "multer";
-import path from "path";
-import fs from "fs";
 import session from "express-session";
 import connectPgSimple from "connect-pg-simple";
 import { pool } from "./db";
 
-const uploadsDir = path.join(process.cwd(), "uploads");
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
-const multerStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadsDir),
-  filename: (_req, file, cb) => cb(null, Date.now() + "-" + file.originalname),
-});
-const upload = multer({ storage: multerStorage, limits: { fileSize: 10 * 1024 * 1024 } });
+function fileToDataUrl(file: Express.Multer.File): string {
+  const base64 = file.buffer.toString("base64");
+  return `data:${file.mimetype};base64,${base64}`;
+}
 
 declare module "express-session" {
   interface SessionData {
@@ -62,12 +58,8 @@ export async function registerRoutes(
     cookie: { maxAge: 24 * 60 * 60 * 1000 },
   }));
 
-  app.use("/uploads", (req, res, next) => {
-    const filePath = path.join(uploadsDir, path.basename(req.path));
-    if (fs.existsSync(filePath)) {
-      return res.sendFile(filePath);
-    }
-    res.status(404).json({ error: "File not found" });
+  app.use("/uploads", (_req, res) => {
+    res.status(404).json({ error: "File storage moved to database" });
   });
 
   app.post("/api/login", async (req, res) => {
@@ -174,7 +166,7 @@ export async function registerRoutes(
     const { title, description, location, priority, scribble_data } = req.body;
     if (!title) return res.status(400).json({ error: "Title is required" });
 
-    const photo = req.file ? "/uploads/" + req.file.filename : "";
+    const photo = req.file ? fileToDataUrl(req.file) : "";
     const user = req.session.user!;
 
     const issue = await storage.createIssue({
@@ -243,7 +235,7 @@ export async function registerRoutes(
 
     const updates: any = {};
     if (scribble_data) updates.scribbleData = scribble_data;
-    if (req.file) updates.photo = "/uploads/" + req.file.filename;
+    if (req.file) updates.photo = fileToDataUrl(req.file);
 
     await storage.updateIssue(id, updates);
     await storage.logActivity(id, "annotated", user.username, "Photo annotated with scribble");
@@ -252,7 +244,7 @@ export async function registerRoutes(
 
   app.post("/api/issues/:id/update-status", requireAuth, upload.single("resolved_photo"), async (req, res) => {
     const { status, resolution_notes } = req.body;
-    const resolvedPhoto = req.file ? "/uploads/" + req.file.filename : undefined;
+    const resolvedPhoto = req.file ? fileToDataUrl(req.file) : undefined;
     const user = req.session.user!;
     const id = Number(req.params.id);
 
