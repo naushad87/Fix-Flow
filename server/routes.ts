@@ -194,17 +194,23 @@ export async function registerRoutes(
   });
 
   app.post("/api/issues/:id/verify", requireRole("maintenance_head", "security_head", "super_admin"), async (req, res) => {
-    const { dept, assigned_to } = req.body;
+    const { dept, assigned_to, title, description, location, priority } = req.body;
     const user = req.session.user!;
     const id = Number(req.params.id);
 
-    await storage.updateIssue(id, {
+    const updates: any = {
       status: "assigned",
       dept,
       assignedTo: assigned_to || "",
       verifiedBy: user.username,
       assignedBy: user.username,
-    });
+    };
+    if (title !== undefined) updates.title = title;
+    if (description !== undefined) updates.description = description;
+    if (location !== undefined) updates.location = location;
+    if (priority !== undefined) updates.priority = priority;
+
+    await storage.updateIssue(id, updates);
     await storage.logActivity(id, "verified_assigned", user.username,
       `Assigned to ${dept} dept` + (assigned_to ? ` (${assigned_to})` : ""));
     res.json({ success: true });
