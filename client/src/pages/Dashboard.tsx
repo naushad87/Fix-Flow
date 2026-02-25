@@ -1037,8 +1037,23 @@ function AssignDialog({ issueId, open, onOpenChange }: { issueId: number; open: 
 function ReassignDialog({ issueId, open, onOpenChange }: { issueId: number; open: boolean; onOpenChange: (v: boolean) => void }) {
   const [dept, setDept] = useState("");
   const [assignedTo, setAssignedTo] = useState("");
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editLocation, setEditLocation] = useState("");
+  const [editPriority, setEditPriority] = useState("medium");
   const queryClient = useQueryClient();
   const { toast } = useToast();
+
+  const { data: issue } = useQuery<Issue>({ queryKey: ["/api/issues", issueId] });
+
+  useEffect(() => {
+    if (issue) {
+      setEditTitle(issue.title || "");
+      setEditDescription(issue.description || "");
+      setEditLocation(issue.location || "");
+      setEditPriority(issue.priority || "medium");
+    }
+  }, [issue]);
 
   const { data: departments } = useQuery<string[]>({ queryKey: ["/api/departments"] });
   const { data: members } = useQuery<TeamMember[]>({
@@ -1053,7 +1068,11 @@ function ReassignDialog({ issueId, open, onOpenChange }: { issueId: number; open
 
   const mutation = useMutation({
     mutationFn: async () => {
-      await apiRequest("POST", `/api/issues/${issueId}/reassign`, { dept, assigned_to: assignedTo });
+      await apiRequest("POST", `/api/issues/${issueId}/reassign`, {
+        dept, assigned_to: assignedTo,
+        title: editTitle, description: editDescription,
+        location: editLocation, priority: editPriority,
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/issues"] });
@@ -1067,13 +1086,39 @@ function ReassignDialog({ issueId, open, onOpenChange }: { issueId: number; open
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Reassign Issue</DialogTitle>
-          <DialogDescription className="sr-only">Reassign the issue to a different department</DialogDescription>
+          <DialogDescription className="sr-only">Edit issue details and reassign to a different department</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="space-y-2">
+            <Label>Title</Label>
+            <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} data-testid="input-reassign-title" />
+          </div>
+          <div className="space-y-2">
+            <Label>Description</Label>
+            <Textarea value={editDescription} onChange={(e) => setEditDescription(e.target.value)} className="resize-none" rows={3} data-testid="input-reassign-description" />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <Label>Location</Label>
+              <Input value={editLocation} onChange={(e) => setEditLocation(e.target.value)} data-testid="input-reassign-location" />
+            </div>
+            <div className="space-y-2">
+              <Label>Priority</Label>
+              <Select value={editPriority} onValueChange={setEditPriority}>
+                <SelectTrigger data-testid="select-reassign-priority"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="low">Low</SelectItem>
+                  <SelectItem value="medium">Medium</SelectItem>
+                  <SelectItem value="high">High</SelectItem>
+                  <SelectItem value="critical">Critical</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="border-t border-orange-500/20 pt-4 space-y-2">
             <Label>New Department</Label>
             <Select value={dept} onValueChange={(v) => { setDept(v); setAssignedTo(""); }}>
               <SelectTrigger data-testid="select-reassign-dept"><SelectValue placeholder="Select department" /></SelectTrigger>

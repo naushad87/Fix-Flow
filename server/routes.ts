@@ -217,18 +217,24 @@ export async function registerRoutes(
   });
 
   app.post("/api/issues/:id/reassign", requireRole("security_head", "super_admin"), async (req, res) => {
-    const { dept, assigned_to } = req.body;
+    const { dept, assigned_to, title, description, location, priority } = req.body;
     const user = req.session.user!;
     const id = Number(req.params.id);
 
     const issue = await storage.getIssue(id);
     if (!issue) return res.status(404).json({ error: "Issue not found" });
 
-    await storage.updateIssue(id, {
+    const updates: any = {
       dept,
       assignedTo: assigned_to || "",
       assignedBy: user.username,
-    });
+    };
+    if (title !== undefined) updates.title = title;
+    if (description !== undefined) updates.description = description;
+    if (location !== undefined) updates.location = location;
+    if (priority !== undefined) updates.priority = priority;
+
+    await storage.updateIssue(id, updates);
     await storage.logActivity(id, "reassigned", user.username,
       `Reassigned to ${dept} dept` + (assigned_to ? ` (${assigned_to})` : "") + ` from ${issue.dept || 'unassigned'}`);
     res.json({ success: true });
